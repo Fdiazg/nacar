@@ -1,0 +1,521 @@
+//! La Vitrina: a la izquierda lo copiado, a la derecha la pieza elegida sobre nácar.
+
+use rune::{
+    Align, Color, Cursor, Cx, Drag, El, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, TextStyle, Tx, col, effect, el, icon,
+    row, text, text_input,
+};
+
+use crate::forms::{Face, Kind};
+use crate::history::{Item, State};
+use crate::i18n::tr;
+use crate::material::SLOT;
+
+pub const SANS: &str = "Instrument Sans";
+pub const MONO: &str = "Red Hat Mono";
+
+/// Tamaño de la ventana: el panel ampliado más el aire de la sombra.
+pub const WINDOW: (f32, f32) = (1000.0, 660.0);
+const COMPACT: (f32, f32) = (640.0, 372.0);
+const EXPANDED: (f32, f32) = (900.0, 560.0);
+const ROW_HEIGHT: f32 = 44.0;
+
+const SEARCH: TextStyle = TextStyle::new(15.0, 500.0);
+const NAME: TextStyle = TextStyle::new(13.0, 550.0);
+const DETAIL: TextStyle = TextStyle::new(11.5, 450.0);
+const CODE: TextStyle = TextStyle::new(12.0, 450.0).mono().lh(18.0);
+
+fn ink(a: f32) -> Color {
+    c("#f1fbf8").alpha(a)
+}
+fn c(s: &str) -> Color {
+    rune::color::hex(s).unwrap_or(Color::WHITE)
+}
+
+/// Tamaño del panel dentro de la ventana.
+pub fn panel(expanded: bool) -> (f32, f32) {
+    if expanded { EXPANDED } else { COMPACT }
+}
+
+pub fn view(s: &State, _: &mut Cx<State>) -> El {
+    let (w, h) = panel(s.expanded);
+    let list_width = if s.expanded { 290.0 } else { 226.0 };
+    let target = s.selected as f32 * 0.17 + s.form as f32 * 0.07;
+
+    let panel = el()
+        .key("panel")
+        .role("dialog")
+        .label("Nácar")
+        .size(w, h)
+        .radius(18.0)
+        .clip_rounded(18.0)
+        // Los clics del panel no llegan al fondo, que es el que cierra.
+        .on_press(|_: &mut State| {})
+        // Se arrastra desde cualquier parte que no sea un control.
+        .on_drag(|s: &mut State, d: &mut Drag, _| s.drag(d))
+        .cursor(Cursor::Default)
+        .child(
+            effect(SLOT)
+                .key("material")
+                .effect_data([target, s.opening as f32, s.clock, 0.0])
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(18.0),
+        )
+        .child(
+            row()
+                .key("content")
+                .w_full()
+                .h_full()
+                .child(
+                    col()
+                        .key("left")
+                        .w(list_width)
+                        .h_full()
+                        .fill(c("#050f11").alpha(0.86))
+                        .border_sides([0.0, 0.0, 1.0, 0.0], Color::WHITE.alpha(0.08))
+                        .child(search_bar(s))
+                        .child(history_list(s, list_width))
+                        .child(clear_button(s)),
+                )
+                .child(right_pane(s)),
+        )
+        .child(
+            row()
+                .key("handle")
+                .label(tr("Mover Nácar", "Move Nácar"))
+                .pin(Some(list_width), Some(0.0), Some(0.0), None)
+                .h(14.0)
+                .center()
+                .cursor(Cursor::Default)
+                .on_drag(|s: &mut State, d: &mut Drag, _| s.drag(d))
+                .child(el().size(44.0, 4.0).radius(2.0).fill(Color::WHITE.alpha(0.78)).inert()),
+        )
+        .child(
+            el().key("border")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(18.0)
+                .border(1.0, Color::WHITE.alpha(0.16))
+                .inert(),
+        );
+
+    col()
+        .key("backdrop")
+        .w_full()
+        .h_full()
+        .center()
+        .on_press(|s: &mut State| s.close())
+        .child(
+            el().key("shadow")
+                .radius(18.0)
+                .shadow(14.0, 44.0, c("#020b0d").alpha(0.55))
+                .child(panel),
+        )
+}
+
+fn search_bar(s: &State) -> El {
+    row().key("search-bar").w_full().h(48.0).px(16.0).center_y().child(
+        text_input(&s.search, SEARCH.lh(22.0))
+            .key("search")
+            .label(tr("Buscar en el historial", "Search history"))
+            .single_line()
+            .grow(1.0)
+            .color(Color::WHITE)
+            .caret(c("#a4f0c4"), c("#a4f0c4").alpha(0.28))
+            .placeholder(tr("Busca lo que copiaste", "Search what you copied"), c("#a9bdbb"))
+            .autofocus()
+            .on_edit(|s: &mut State| &mut s.search)
+            .on_input_change(|s: &mut State, tx: &mut Tx| {
+                s.filter();
+                tx.scroll_to_instant("list", 0.0, 0.0);
+            })
+            .on_input_key(on_key)
+            .on_submit(|s: &mut State, _: &mut Tx| s.paste()),
+    )
+}
+
+/// Las teclas que mandan sobre la lista; las demás escriben en el buscador.
+pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match ev.key {
+        Key::Down => s.move_selection(1),
+        Key::Up => s.move_selection(-1),
+        Key::PageDown => s.move_selection(6),
+        Key::PageUp => s.move_selection(-6),
+        Key::Right => s.cycle_form(1),
+        Key::Left => s.cycle_form(-1),
+        Key::Enter => s.paste(),
+        Key::Escape => s.close(),
+        Key::Tab => s.toggle_expanded(),
+        Key::Delete if ev.mods.shift || s.search.text.is_empty() => s.delete(),
+        Key::Command('p') => s.toggle_pin(),
+        Key::Command('c') if s.search.anchor == s.search.focus => s.copy(),
+        _ => return false,
+    }
+    // Atajos de teclado: cientos al día, así que cambian sin animar.
+    tx.instant();
+    if let Some(i) = s.selected_item() {
+        tx.scroll_into_view_in("list", format!("item-{}", i.id));
+    }
+    true
+}
+
+fn history_list(s: &State, width: f32) -> El {
+    let frame = col().key("list").w_full().grow(1.0).min_h(0.0).px(8.0).scroll(ScrollSpec::default()).scroll_edge_fade(24.0).scroll_margin(24.0);
+    let rows: Vec<&Item> = s.rows().collect();
+    if rows.is_empty() {
+        let (title, hint) = if s.is_empty() {
+            (tr("Todavía no hay nada", "Nothing here yet"), tr("Lo próximo que copies aparece aquí.", "Whatever you copy next shows up here."))
+        } else {
+            (
+                tr("Nada parecido", "No matches"),
+                tr("Prueba con otra palabra, o con una cuenta como 12990*1.19", "Try another word, or a sum like 12990*1.19"),
+            )
+        };
+        return frame.child(
+            col()
+                .px(8.0)
+                .pt(6.0)
+                .gap(4.0)
+                .child(text(title).font(NAME).color(ink(1.0)))
+                .child(text(hint).font(DETAIL.lh(16.0)).color(c("#a9bdbb")).wrap()),
+        );
+    }
+    let mut stack = col().key("stack").w_full().pb(10.0).child(
+        el().key("highlight")
+            .absolute(0.0, s.selected as f32 * ROW_HEIGHT)
+            .size(width - 17.0, ROW_HEIGHT)
+            .radius(11.0)
+            .fill(Color::WHITE.alpha(0.12))
+            .border(1.0, Color::WHITE.alpha(0.13))
+            .inert(),
+    );
+    for (n, i) in rows.into_iter().enumerate() {
+        stack = stack.child(item_row(s, i, n));
+    }
+    frame.child(stack)
+}
+
+fn item_row(s: &State, i: &Item, n: usize) -> El {
+    let when = i.when();
+    let footer = if i.source.is_empty() { when } else { format!("{}, {when}", i.source) };
+    let id = i.id;
+    row()
+        .key(format!("item-{}", i.id))
+        .role("option")
+        .label(i.reading.name.clone())
+        .w_full()
+        .h(ROW_HEIGHT)
+        .px(8.0)
+        .gap(10.0)
+        .center_y()
+        .radius(11.0)
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            if s.selected == n { s.paste() } else { s.select(n) }
+        })
+        .child(glyph(i, n == s.selected))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(i.reading.name.clone()).font(NAME.lh(17.0)).color(ink(1.0)).truncate())
+                .child(text(footer).font(DETAIL.lh(15.0)).color(c("#a9bdbb")).truncate()),
+        )
+        .on_hover_change(move |s: &mut State, inside, tx: &mut Tx| {
+            tx.instant();
+            s.hover(id, inside);
+        })
+        .child(row_actions(s, i, n))
+}
+
+/// Fijar y borrar: a la vista en la fila elegida o bajo el puntero. Una fija sin puntero
+/// muestra solo su alfiler.
+fn row_actions(s: &State, i: &Item, n: usize) -> El {
+    let id = i.id;
+    if s.hovered != Some(id) && s.selected != n {
+        return if i.pinned { icon(&icons::PIN, 14.0).color(c("#a4f0c4")).inert() } else { el() };
+    }
+    let button = |key: &str, drawing: &'static rune::Icon, label: &'static str, tone: Color| {
+        el().key(key.to_owned())
+            .role("button")
+            .label(label)
+            .size(26.0, 26.0)
+            .radius(7.0)
+            .center()
+            .hover_fill(Color::WHITE.alpha(0.14))
+            .child(icon(drawing, 14.0).color(tone))
+    };
+    let (pin_label, pin_tone) = if i.pinned {
+        (tr("Soltar", "Unpin"), c("#a4f0c4"))
+    } else {
+        (tr("Fijar arriba", "Pin to top"), c("#b9d5cf"))
+    };
+    row()
+        .key("actions")
+        .gap(2.0)
+        .child(button("pin", &icons::PIN, pin_label, pin_tone).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            s.toggle_pin_id(id);
+        }))
+        .child(button("delete", &icons::TRASH, tr("Borrar", "Delete"), c("#b9d5cf")).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            s.delete_id(id);
+        }))
+}
+
+/// Vacía lo que no está fijo; el primer clic solo pide confirmación. Queda al fondo de la
+/// columna, fuera del scroll: las filas se desvanecen al pasar sobre él.
+fn clear_button(s: &State) -> El {
+    if !s.has_unpinned() || !s.search.text.is_empty() {
+        return el();
+    }
+    let label = if s.confirm_clear {
+        tr("¿Vaciar? Las fijas se quedan", "Clear? Pinned items stay")
+    } else {
+        tr("Vaciar historial", "Clear history")
+    };
+    row().key("clear-row").w_full().px(16.0).pt(4.0).pb(12.0).child(
+        row()
+            .key("clear")
+            .role("button")
+            .label(label)
+            .h(26.0)
+            .px(10.0)
+            .gap(6.0)
+            .center_y()
+            .radius(13.0)
+            .fill(if s.confirm_clear { c("#5a1d1d").alpha(0.9) } else { Color::WHITE.alpha(0.06) })
+            .hover_fill(if s.confirm_clear { c("#7a2525") } else { Color::WHITE.alpha(0.12) })
+            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                s.request_clear();
+            })
+            .child(icon(&icons::TRASH, 12.0).color(c("#b9d5cf")))
+            .child(text(label).font(DETAIL).color(ink(0.92))),
+    )
+}
+
+fn glyph(i: &Item, active: bool) -> El {
+    let base = el().size(28.0, 28.0).radius(8.0).clip_rounded(8.0).center();
+    if let Some(v) = &i.image {
+        return base.pixels_fit(&v.preview, SurfaceFit::Fill);
+    }
+    if let Some(rgb) = i.reading.color {
+        return base.fill(from_rgb(rgb)).border(1.0, Color::WHITE.alpha(0.2));
+    }
+    let tone = if active { c("#eafff6") } else { c("#b9d5cf") };
+    let base = base.fill(Color::WHITE.alpha(if active { 0.16 } else { 0.08 }));
+    let drawing = match i.reading.kind {
+        Kind::Link => &icons::LINK,
+        Kind::Json => &icons::BRACES,
+        Kind::Jwt => &icons::KEY,
+        Kind::Curl => &icons::CONSOLE,
+        Kind::Date => &icons::CLOCK,
+        Kind::Numbers => &icons::SUM,
+        Kind::Calculation => &icons::EQUALS,
+        Kind::Files => &icons::FILE,
+        _ => &icons::TEXT,
+    };
+    base.child(icon(drawing, 15.0).color(tone))
+}
+
+fn from_rgb([r, g, b]: [u8; 3]) -> Color {
+    c(&format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+fn right_pane(s: &State) -> El {
+    let frame = col().key("right").grow(1.0).min_w(0.0).h_full().padding(14.0).gap(10.0);
+    let Some(i) = s.selected_item() else { return frame };
+    let mut forms = row().key("forms").role("listbox").label(tr("Pegar como", "Paste as")).w_full().flex_wrap().gap(4.0);
+    for (n, f) in i.reading.forms.iter().enumerate() {
+        let on = n == s.form;
+        forms = forms.child(
+            row()
+                .key(format!("form-{n}"))
+                .role("option")
+                .label(f.name)
+                .checked(on)
+                .h(27.0)
+                .px(9.5)
+                .center_y()
+                .radius(14.0)
+                .fill(if on { c("#f3fffb") } else { c("#050f11").alpha(0.74) })
+                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    if s.form == n { s.paste() } else { s.form = n }
+                })
+                .child(text(f.name).font(TextStyle::new(12.0, 550.0)).color(if on { c("#06211f") } else { ink(1.0) })),
+        );
+    }
+    frame
+        .child(
+            el().key("piece")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .radius(13.0)
+                .clip_rounded(13.0)
+                .child(face_view(s, i))
+                .child(
+                    el().key("edge")
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .radius(13.0)
+                        .border(1.0, Color::WHITE.alpha(0.19))
+                        .inert(),
+                ),
+        )
+        .child(forms)
+}
+
+fn face_view(s: &State, i: &Item) -> El {
+    let value = i.reading.forms.get(s.form).map_or("", |f| f.value.as_str());
+    if let Some(rgb) = i.reading.color {
+        let (_, lightness) = crate::forms::oklch(rgb);
+        let over = if lightness > 0.66 { c("#10201f") } else { Color::WHITE };
+        return phrase(s, value.trim(), "", over).fill(from_rgb(rgb));
+    }
+    if s.form == 0 {
+        if let Some(v) = &i.image {
+            return el().w_full().h_full().fill(c("#050f11").alpha(0.6)).pixels_fit(&v.preview, SurfaceFit::Fit);
+        }
+        return match &i.reading.face {
+            Face::Phrase { title, detail } => over_nacre(phrase(s, title, detail, Color::WHITE)),
+            Face::Code(t) => code_block(t, i.reading.kind != Kind::Text),
+            Face::Swatch => el(),
+        };
+    }
+    if value.contains('\n') || value.len() > 110 {
+        code_block(value, i.reading.kind != Kind::Text)
+    } else {
+        over_nacre(phrase(s, value, "", Color::WHITE))
+    }
+}
+
+/// Oscurece la base, donde va el texto, para que se lea también sobre un brillo.
+fn over_nacre(e: El) -> El {
+    e.gradient(c("#020b0d").alpha(0.0), c("#020b0d").alpha(0.62))
+}
+
+/// Un dato en grande. El cuerpo baja de tamaño cuando el texto es largo.
+fn phrase(s: &State, title: &str, detail: &str, color: Color) -> El {
+    let n = title.chars().count();
+    let size = match (n, s.expanded) {
+        (0..=10, false) => 38.0,
+        (0..=10, true) => 56.0,
+        (11..=22, false) => 24.0,
+        (11..=22, true) => 36.0,
+        (23..=60, false) => 18.0,
+        (23..=60, true) => 26.0,
+        (_, false) => 15.0,
+        (_, true) => 19.0,
+    };
+    let style = TextStyle::new(size, 620.0).lh((size * 1.18_f32).round()).tracking(if size > 20.0 { -0.018 } else { -0.005 });
+    let mut stack = col()
+        .w_full()
+        .h_full()
+        .padding(18.0)
+        .gap(5.0)
+        .justify_end()
+        .child(text(title).font(style).color(color).wrap().max_lines(if s.expanded { 8 } else { 6 }));
+    for l in detail.lines() {
+        stack = stack.child(text(l).font(TextStyle::new(13.0, 500.0).lh(18.0)).color(color.alpha(0.86)).wrap().max_lines(3));
+    }
+    stack
+}
+
+fn code_block(t: &str, colorize: bool) -> El {
+    // Solo lo que se alcanza a leer: pegar usa siempre el texto completo.
+    let mut cut = t.len().min(6_000);
+    while !t.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let mut shown = t[..cut].replace('\t', "    ");
+    if cut < t.len() {
+        shown.push('…');
+    }
+    let colors = if colorize { highlight(&shown) } else { Vec::new() };
+    col()
+        .key("code")
+        .w_full()
+        .h_full()
+        .fill(c("#050f11").alpha(0.88))
+        .scroll(ScrollSpec::default())
+        .child(text(shown).key("text").font(CODE).color(ink(0.95)).spans(colors).wrap().w_full().px(16.0).py(14.0))
+}
+
+const KEYWORDS: [&str; 24] = [
+    "type", "const", "class", "import", "from", "await", "export", "None", "null", "true", "false", "True", "False", "str",
+    "int", "float", "bool", "string", "number", "boolean", "unknown", "Any", "optional", "nullable",
+];
+
+fn highlight(t: &str) -> Vec<Span> {
+    let b = t.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        let color = match b[i] {
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = (i + 1).min(b.len());
+                Some("#a4f0c4")
+            }
+            x if x.is_ascii_alphabetic() || x == b'_' => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                KEYWORDS.contains(&&t[start..i]).then_some("#b5c8ff")
+            }
+            x if x.is_ascii_digit() => {
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                    i += 1;
+                }
+                Some("#ffd79a")
+            }
+            _ => {
+                i += 1;
+                None
+            }
+        };
+        while !t.is_char_boundary(i) {
+            i += 1;
+        }
+        if let Some(h) = color {
+            out.push(Span { start: start as u32, end: i as u32, color: Some(c(h)), ..Default::default() });
+        }
+    }
+    out
+}
+
+/// Alineación con la que se coloca la ventana en la pantalla.
+pub const CENTER: Align = Align::Center;
+
+mod icons {
+    use rune::Icon;
+
+    macro_rules! strokes {
+        ($($n:ident = $d:expr;)*) => { $(pub static $n: Icon = Icon {
+            name: stringify!($n),
+            view: 24.0,
+            body: concat!(
+                r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d=""#,
+                $d,
+                r#""/>"#
+            ),
+        };)* };
+    }
+    strokes! {
+        TEXT = "M5 7V5h14v2M12 5v14M9 19h6";
+        LINK = "M7 17L17 7M9 7h8v8";
+        BRACES = "M9 4C6 4 7 8 7 10s-2 2-2 2 2 0 2 2-1 6 2 6M15 4c3 0 2 4 2 6s2 2 2 2-2 0-2 2 1 6-2 6";
+        KEY = "M11 13l8-8M16 8l3 3M12 16a4 4 0 1 1-8 0a4 4 0 1 1 8 0";
+        CONSOLE = "M5 7l5 5-5 5M13 17h6";
+        CLOCK = "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7v5l3.5 2";
+        SUM = "M17 6H7l6 6-6 6h10";
+        EQUALS = "M6 9h12M6 15h12";
+        FILE = "M14 3H7v18h11V7zM14 3v4h4";
+        PIN = "M12 16v5M8 3h8M9 3v6l-3 4h12l-3-4V3";
+        TRASH = "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3";
+    }
+}
