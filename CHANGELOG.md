@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- Update notices: once a day Nácar checks GitHub for a new release and offers it at the bottom of the list. **Update** downloads it, verifies its size and SHA-256 digest, and reopens on the new version. It can be turned off in the settings.
+- The settings show the installed version.
+
 ## [0.3.1] - 2026-12-22
 
 ### Fixed

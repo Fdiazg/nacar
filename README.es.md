@@ -21,6 +21,8 @@ Historial del portapapeles para Windows que sabe qué copiaste y te deja pegarlo
 
 Funciona en Windows 11 de 64 bits; no está probada en Windows 10. Descarga `nacar.exe` de la [última versión](https://github.com/Fdiazg/nacar/releases/latest) y ábrelo. El archivo no está firmado, así que SmartScreen puede avisar la primera vez: elige **Más información** y luego **Ejecutar de todas formas**.
 
+Después no hace falta volver aquí: una vez al día Nácar revisa si hay una versión nueva y la ofrece al pie de la lista. **Actualizar** la baja, la comprueba con la huella SHA-256 del release y se vuelve a abrir en la versión nueva.
+
 Para compilarla desde el código:
 
 ```powershell
@@ -35,7 +37,7 @@ La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin per
 
 ## Uso
 
-`Win + V` o `Ctrl + Alt + V` la abre, y pega en la ventana donde estabas. Mientras Nácar está abierta, intercepta `Win + V` con un gancho de teclado. No cambia los ajustes de Windows, y al salir vuelve el historial de siempre. El botón de ajustes junto al buscador, `Ctrl + ,` o **Configuración…** en el menú de la bandeja abren la configuración: `Win + V`, el inicio con Windows, guardar el historial al cerrar, cuándo olvidar claves y tokens, y qué apps ignorar. El menú de la bandeja también devuelve la ventana al centro.
+`Win + V` o `Ctrl + Alt + V` la abre, y pega en la ventana donde estabas. Mientras Nácar está abierta, intercepta `Win + V` con un gancho de teclado. No cambia los ajustes de Windows, y al salir vuelve el historial de siempre. El botón de ajustes junto al buscador, `Ctrl + ,` o **Configuración…** en el menú de la bandeja abren la configuración: `Win + V`, el inicio con Windows, el aviso de versiones nuevas, guardar el historial al cerrar, cuándo olvidar claves y tokens, y qué apps ignorar. El menú de la bandeja también devuelve la ventana al centro.
 
 | Tecla | Hace |
 | --- | --- |
@@ -61,6 +63,8 @@ Escribir filtra. Una cuenta como `12990*1.19` muestra el resultado.
 ## Privacidad
 
 De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
+
+Lo único que sale a la red es la revisión diaria de versiones: le pide a GitHub la ficha pública del último release y no manda nada tuyo ni de lo que copiaste. Se apaga con **Avisar versiones nuevas**.
 
 Para probar el otro idioma, define `NACAR_LANG` como `es` o `en` antes de abrirla.
 

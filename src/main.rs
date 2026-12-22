@@ -11,6 +11,7 @@ mod pearl;
 mod platform;
 mod store;
 mod typegen;
+mod update;
 mod view;
 
 use std::time::Duration;
@@ -83,6 +84,15 @@ fn main() {
                 s.sample();
                 s.settings_open = true;
             }),
+            ("update", |s| {
+                s.sample();
+                s.update = update::Update::Available(update::Release {
+                    version: "0.4.0".into(),
+                    url: String::new(),
+                    size: 1,
+                    sha256: None,
+                });
+            }),
             ("calculation", |s| {
                 s.sample();
                 s.search = rune::TextEdit::new("12990*1.19");
@@ -133,6 +143,8 @@ fn main() {
         platform::on_win_v(move || h.update(|s, _| s.open()));
         platform::capture_win_v(settings.win_v);
         platform::set_start_with_windows(settings.start_with_windows);
+        update::ENABLED.store(settings.check_updates, std::sync::atomic::Ordering::Relaxed);
+        update::watch(handle.clone());
         std::mem::forget(tray(handle));
     }
     app.run();

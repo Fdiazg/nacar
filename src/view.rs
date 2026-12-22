@@ -10,6 +10,7 @@ use crate::history::{Item, State};
 use crate::i18n::tr;
 use crate::material::SLOT;
 use crate::platform::{Keep, SECRET_MINUTES};
+use crate::update::Update;
 
 pub const SANS: &str = "Instrument Sans";
 pub const MONO: &str = "Red Hat Mono";
@@ -75,6 +76,7 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
                         .border_sides([0.0, 0.0, 1.0, 0.0], Color::WHITE.alpha(0.08))
                         .child(search_bar(s))
                         .child(history_list(s, list_width))
+                        .child(update_card(s))
                         .child(clear_button(s)),
                 )
                 .child(if s.settings_open { settings_pane(s) } else { right_pane(s) }),
@@ -327,6 +329,91 @@ fn clear_button(s: &State) -> El {
     )
 }
 
+/// Hay una versión nueva: se ofrece al pie de la lista, sobre el botón de vaciar. Mientras baja
+/// muestra el avance; si falla, deja reintentar.
+fn update_card(s: &State) -> El {
+    let (title, detail, progress) = match &s.update {
+        Update::None => return el(),
+        Update::Available(r) => (
+            format!("{} {}", tr("Nácar", "Nácar"), r.version),
+            tr("Versión nueva. Se instala y vuelve a abrirse sola.", "New version. It installs and reopens by itself."),
+            None,
+        ),
+        Update::Downloading(r, p) => (format!("{} {}", tr("Bajando", "Downloading"), r.version), "", Some(*p)),
+        Update::Failed(r) => (
+            format!("{} {}", tr("Nácar", "Nácar"), r.version),
+            tr("No se pudo bajar. Revisa la conexión y reintenta.", "The download failed. Check the connection and retry."),
+            None,
+        ),
+    };
+    let button = |key: &str, label: &'static str, primary: bool| {
+        row()
+            .key(key.to_owned())
+            .role("button")
+            .label(label)
+            .h(26.0)
+            .px(11.0)
+            .center_y()
+            .radius(13.0)
+            .fill(if primary { c("#a4f0c4") } else { Color::TRANSPARENT })
+            .hover_fill(if primary { c("#c2f7d8") } else { Color::WHITE.alpha(0.12) })
+            .child(text(label).font(TextStyle::new(12.0, 600.0)).color(if primary { c("#06211f") } else { ink(0.8) }))
+    };
+    let mut card = col()
+        .key("update")
+        .role("status")
+        .label(title.clone())
+        .w_full()
+        .padding(12.0)
+        .gap(8.0)
+        .radius(13.0)
+        .fill(c("#a4f0c4").alpha(0.1))
+        .border(1.0, c("#a4f0c4").alpha(0.28))
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(el().size(7.0, 7.0).radius(3.5).fill(c("#a4f0c4")))
+                .child(text(title).font(NAME.lh(17.0)).color(ink(1.0)).truncate()),
+        );
+    if !detail.is_empty() {
+        card = card.child(text(detail).font(DETAIL.lh(15.0)).color(c("#b9d5cf")).wrap());
+    }
+    card = match progress {
+        Some(p) => card.child(
+            // Lo bajado y lo que falta se reparten el ancho en proporción.
+            row()
+                .key("update-track")
+                .w_full()
+                .h(4.0)
+                .radius(2.0)
+                .clip_rounded(2.0)
+                .fill(Color::WHITE.alpha(0.12))
+                .child(el().key("update-bar").grow(f32::from(p.max(3))).h_full().fill(c("#a4f0c4")))
+                .child(el().grow(f32::from(100 - p.max(3))).h_full()),
+        ),
+        None => {
+            let retry = matches!(s.update, Update::Failed(_));
+            card.child(
+                row()
+                    .gap(4.0)
+                    .child(
+                        button("update-now", if retry { tr("Reintentar", "Retry") } else { tr("Actualizar", "Update") }, true)
+                            .on_press(|s: &mut State, tx: &mut Tx| {
+                                tx.instant();
+                                s.start_update();
+                            }),
+                    )
+                    .child(button("update-later", tr("Ahora no", "Not now"), false).on_press(|s: &mut State, tx: &mut Tx| {
+                        tx.instant();
+                        s.dismiss_update();
+                    })),
+            )
+        }
+    };
+    row().key("update-row").w_full().px(10.0).pt(6.0).pb(4.0).child(card)
+}
+
 fn glyph(i: &Item, active: bool) -> El {
     let base = el().size(28.0, 28.0).radius(8.0).clip_rounded(8.0).center();
     if let Some(v) = &i.image {
@@ -408,6 +495,7 @@ fn settings_pane(s: &State) -> El {
         .center_y()
         .gap(8.0)
         .child(text(tr("Configuración", "Settings")).font(TextStyle::new(17.0, 620.0).lh(22.0)).color(ink(1.0)).grow(1.0))
+        .child(text(format!("v{}", crate::update::current())).font(DETAIL).color(ink(0.45)))
         .child(
             el().key("close-settings")
                 .role("button")
@@ -484,6 +572,15 @@ fn settings_pane(s: &State) -> El {
                     tr("Iniciar con Windows", "Start with Windows"),
                     tr("Nácar arranca sola al iniciar sesión.", "Nácar starts when you sign in."),
                     switch("startup-switch", tr("Iniciar con Windows", "Start with Windows"), p.start_with_windows, State::toggle_startup),
+                ))
+                .child(setting(
+                    "updates",
+                    tr("Avisar versiones nuevas", "Tell me about new versions"),
+                    tr(
+                        "Una vez al día mira en GitHub si salió una versión nueva. Tú decides cuándo instalarla.",
+                        "Once a day it checks GitHub for a new version. You decide when to install it.",
+                    ),
+                    switch("updates-switch", tr("Avisar versiones nuevas", "Tell me about new versions"), p.check_updates, State::toggle_updates),
                 ))
                 .child(divider())
                 .child(

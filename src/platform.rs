@@ -602,6 +602,8 @@ pub struct Settings {
     pub forget_secrets: Option<u32>,
     /// Programas cuyas copias no se guardan, por el nombre que muestra Nácar.
     pub ignored: Vec<String>,
+    /// Revisa una vez al día si hay una versión nueva en GitHub.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -613,6 +615,7 @@ impl Default for Settings {
             keep: Keep::Off,
             forget_secrets: Some(15),
             ignored: Vec::new(),
+            check_updates: true,
         }
     }
 }
@@ -631,6 +634,7 @@ impl Settings {
                 "history" => a.keep = Keep::from_code(v).unwrap_or(a.keep),
                 "secrets" => a.forget_secrets = if v == "no" { None } else { v.parse().ok().or(a.forget_secrets) },
                 "ignore" if !v.is_empty() => a.ignored.push(v.to_owned()),
+                "updates" => a.check_updates = v != "no",
                 _ => {}
             }
         }
@@ -639,7 +643,12 @@ impl Settings {
 
     fn to_text(&self) -> String {
         let on = |b| if b { "si" } else { "no" };
-        let mut s = format!("win_v={}\nstartup={}\n", on(self.win_v), on(self.start_with_windows));
+        let mut s = format!(
+            "win_v={}\nstartup={}\nupdates={}\n",
+            on(self.win_v),
+            on(self.start_with_windows),
+            on(self.check_updates)
+        );
         if let Some((x, y)) = self.position {
             s.push_str(&format!("position={x},{y}\n"));
         }
@@ -719,6 +728,7 @@ mod tests {
             keep: Keep::Week,
             forget_secrets: None,
             ignored: vec!["1Password".into(), "Excel".into()],
+            check_updates: false,
         };
         for a in [Settings::default(), custom] {
             assert_eq!(Settings::from_text(&a.to_text()), a);

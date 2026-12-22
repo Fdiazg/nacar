@@ -11,6 +11,7 @@ use crate::forms::{self, Face, Form, Kind, Reading, as_is};
 use crate::i18n::{Lang, lang, tr};
 use crate::platform::{self, Clip, Content, Delivery, Keep, Point, Settings};
 use crate::store::{self, Record, Saved, Shelf};
+use crate::update::{self, Release, Update};
 use crate::view;
 
 /// Copias que se recuerdan, sin contar las fijas.
@@ -219,6 +220,10 @@ pub struct State {
     pub prefs: Settings,
     /// A la derecha se ve la configuración en vez de la copia elegida.
     pub settings_open: bool,
+    /// Lo que se sabe de una versión nueva.
+    pub update: Update,
+    /// Versión que el usuario dejó para después: no se vuelve a ofrecer en esta sesión.
+    update_dismissed: Option<String>,
 }
 
 impl Default for State {
@@ -245,6 +250,8 @@ impl Default for State {
             clock: 0.0,
             prefs: Settings::default(),
             settings_open: false,
+            update: Update::None,
+            update_dismissed: None,
         }
     }
 }
@@ -560,6 +567,58 @@ impl State {
             self.prefs.ignored.push(app.to_owned());
         }
         self.save_prefs();
+    }
+
+    pub fn toggle_updates(&mut self) {
+        self.prefs.check_updates = !self.prefs.check_updates;
+        update::ENABLED.store(self.prefs.check_updates, std::sync::atomic::Ordering::Relaxed);
+        self.save_prefs();
+    }
+
+    /// GitHub tiene una versión más nueva. No pisa una descarga en curso ni insiste con una
+    /// versión que el usuario dejó para después.
+    pub fn offer_update(&mut self, r: Release) {
+        if matches!(self.update, Update::Downloading(..)) || self.update_dismissed.as_deref() == Some(r.version.as_str()) {
+            return;
+        }
+        self.update = Update::Available(r);
+    }
+
+    pub fn start_update(&mut self) {
+        let (Update::Available(r) | Update::Failed(r)) = self.update.clone() else { return };
+        let Some(handle) = self.handle.clone() else { return };
+        self.update = Update::Downloading(r.clone(), 0);
+        update::download(handle, r);
+    }
+
+    pub fn update_progress(&mut self, percent: u8) {
+        if let Update::Downloading(_, p) = &mut self.update {
+            *p = percent;
+        }
+    }
+
+    pub fn update_failed(&mut self) {
+        if let Update::Downloading(r, _) = self.update.clone() {
+            self.update = Update::Failed(r);
+        }
+    }
+
+    /// La copia nueva está bajada y comprobada: se abre y esta se cierra para dejarla instalarse.
+    pub fn update_ready(&mut self, path: PathBuf) {
+        if update::launch(&path) {
+            if let Some(h) = &self.handle {
+                h.quit();
+            }
+        } else {
+            self.update_failed();
+        }
+    }
+
+    pub fn dismiss_update(&mut self) {
+        if let Update::Available(r) | Update::Failed(r) = &self.update {
+            self.update_dismissed = Some(r.version.clone());
+            self.update = Update::None;
+        }
     }
 
     /// Las apps que se pueden ignorar: las ya ignoradas y las que copiaron algo en esta sesión.

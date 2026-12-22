@@ -21,6 +21,8 @@ A clipboard history for Windows that knows what you copied and lets you paste it
 
 Nácar runs on Windows 11 (64-bit) and has not been tested on Windows 10. Download `nacar.exe` from the [latest release](https://github.com/Fdiazg/nacar/releases/latest) and open it. The file is not signed, so Windows SmartScreen may warn the first time: choose **More info** and then **Run anyway**.
 
+After that you don't need to come back here: once a day Nácar checks for a new release and offers it at the bottom of the list. **Update** downloads it, checks it against the release's SHA-256 digest, and reopens on the new version.
+
 To build it from source instead:
 
 ```powershell
@@ -35,7 +37,7 @@ The first time you open `nacar.exe`, Nácar installs itself for your user, with 
 
 ## Usage
 
-`Win + V` or `Ctrl + Alt + V` opens it, and it pastes into the window you were in. While Nácar is running it takes over `Win + V` with a keyboard hook. Windows settings are left untouched, and the built-in history comes back when Nácar exits. The sliders button next to the search box, `Ctrl + ,` or **Settings…** in the tray menu opens the settings: `Win + V`, startup with Windows, keeping the history after closing, how soon keys and tokens are forgotten, and which apps to ignore. The tray menu also puts the window back in the center.
+`Win + V` or `Ctrl + Alt + V` opens it, and it pastes into the window you were in. While Nácar is running it takes over `Win + V` with a keyboard hook. Windows settings are left untouched, and the built-in history comes back when Nácar exits. The sliders button next to the search box, `Ctrl + ,` or **Settings…** in the tray menu opens the settings: `Win + V`, startup with Windows, update notices, keeping the history after closing, how soon keys and tokens are forgotten, and which apps to ignore. The tray menu also puts the window back in the center.
 
 | Key | Action |
 | --- | --- |
@@ -61,6 +63,8 @@ Typing filters the history. An expression such as `12990*1.19` shows its result.
 ## Privacy
 
 By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. The keyboard hook only reacts to `Win + V` and records nothing.
+
+The only network request is the daily update check: it asks GitHub for the public details of the latest release and sends nothing about you or what you copied. It can be turned off with **Tell me about new versions**.
 
 To try another language, set `NACAR_LANG` to `en` or `es` before starting it.
 
