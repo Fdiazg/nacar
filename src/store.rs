@@ -1,6 +1,6 @@
-//! Las copias fijas sobreviven al cierre: se guardan cifradas con la cuenta de Windows (DPAPI),
-//! así que solo este usuario, en este equipo, puede leerlas. Lo demás del historial sigue solo
-//! en memoria.
+//! Lo que sobrevive al cierre se guarda cifrado con la cuenta de Windows (DPAPI), así que solo
+//! este usuario, en este equipo, puede leerlo. Las copias fijas van siempre; el resto del
+//! historial, solo si se pidió en la configuración.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -33,13 +33,30 @@ pub struct Record {
 
 const VERSION: u64 = 1;
 
-fn file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar").join("pinned.bin"))
+/// Cada grupo de copias va en su propio archivo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shelf {
+    Pinned,
+    History,
 }
 
-/// Las copias fijas guardadas, o ninguna si no hay archivo o no se puede leer.
-pub fn load() -> Vec<Record> {
-    file()
+impl Shelf {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+fn file(shelf: Shelf) -> Option<PathBuf> {
+    let name = match shelf {
+        Shelf::Pinned => "pinned.bin",
+        Shelf::History => "history.bin",
+    };
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar").join(name))
+}
+
+/// Las copias guardadas, o ninguna si no hay archivo o no se puede leer.
+pub fn load(shelf: Shelf) -> Vec<Record> {
+    file(shelf)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| unprotect(&b))
         .and_then(|b| from_bytes(&b))
@@ -47,16 +64,17 @@ pub fn load() -> Vec<Record> {
 }
 
 /// Guarda en segundo plano. Si llegan varias seguidas, gana la última.
-pub fn save(records: Vec<Record>) {
-    static TURN: AtomicU64 = AtomicU64::new(0);
+pub fn save(shelf: Shelf, records: Vec<Record>) {
+    static TURNS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
     static WRITING: Mutex<()> = Mutex::new(());
-    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    let turns = &TURNS[shelf.index()];
+    let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = thread::Builder::new().name("store".into()).spawn(move || {
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        if TURN.load(Ordering::SeqCst) != turn {
+        if turns.load(Ordering::SeqCst) != turn {
             return;
         }
-        let Some(path) = file() else { return };
+        let Some(path) = file(shelf) else { return };
         if records.is_empty() {
             let _ = std::fs::remove_file(&path);
             return;
@@ -71,10 +89,12 @@ pub fn save(records: Vec<Record>) {
     });
 }
 
-/// Borra las copias fijas guardadas en disco.
+/// Borra todo lo guardado en disco.
 pub fn forget() {
-    if let Some(p) = file() {
-        let _ = std::fs::remove_file(p);
+    for shelf in [Shelf::Pinned, Shelf::History] {
+        if let Some(p) = file(shelf) {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }
 

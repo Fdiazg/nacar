@@ -1,4 +1,5 @@
-//! Lo copiado y qué está elegido. Vive solo en memoria: al salir se olvida.
+//! Lo copiado, qué está elegido y la configuración. Al salir se olvida todo menos las copias
+//! fijas y, si se pidió, el historial.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,8 +9,8 @@ use rune::{AppHandle, DisplayTarget, Drag, OverlayPlacement, Phase, Pixels, Scre
 
 use crate::forms::{self, Face, Form, Kind, Reading, as_is};
 use crate::i18n::{Lang, lang, tr};
-use crate::platform::{self, Clip, Content, Delivery, Point};
-use crate::store::{self, Record, Saved};
+use crate::platform::{self, Clip, Content, Delivery, Keep, Point, Settings};
+use crate::store::{self, Record, Saved, Shelf};
 use crate::view;
 
 /// Copias que se recuerdan, sin contar las fijas.
@@ -31,6 +32,8 @@ pub struct Item {
     pub source: String,
     pub image: Option<Image>,
     pub pinned: bool,
+    /// Parece una clave o un token: se olvida sola y no se guarda en disco.
+    pub secret: bool,
     html: Option<String>,
     files: Vec<PathBuf>,
     date: DateTime<Utc>,
@@ -39,6 +42,10 @@ pub struct Item {
 impl Item {
     pub fn when(&self) -> String {
         forms::ago(self.date, Utc::now())
+    }
+
+    fn age(&self) -> i64 {
+        (Utc::now() - self.date).num_seconds()
     }
 
     /// Lee la copia y prepara su vista previa. Puede tardar con imágenes: se llama fuera del
@@ -50,12 +57,14 @@ impl Item {
             source: clip.source,
             image: None,
             pinned: false,
+            secret: false,
             html: None,
             files: Vec::new(),
             date: Utc::now(),
         };
         match clip.content {
             Content::Text { text, html } => {
+                item.secret = forms::looks_secret(&text);
                 item.reading = forms::read(&text);
                 item.html = html;
             }
@@ -123,7 +132,7 @@ impl Item {
         }
     }
 
-    /// Lo que se guarda en disco de una copia fija.
+    /// Lo que se guarda en disco de una copia.
     fn record(&self) -> Record {
         let content = if let Some(i) = &self.image {
             Saved::Image { png: i.png.to_vec() }
@@ -135,8 +144,8 @@ impl Item {
         Record { content, source: self.source.clone(), date: self.date.timestamp() }
     }
 
-    /// Rehace una copia fija guardada; se vuelve a leer, así que sale en el idioma de ahora.
-    fn from_record(r: Record) -> Option<Item> {
+    /// Rehace una copia guardada; se vuelve a leer, así que sale en el idioma de ahora.
+    fn from_record(r: Record, pinned: bool) -> Option<Item> {
         let content = match r.content {
             Saved::Text { text, html } => Content::Text { text, html },
             Saved::Files(f) => Content::Files(f),
@@ -146,7 +155,7 @@ impl Item {
             }
         };
         let mut item = Item::from_clip(Clip { content, source: r.source })?;
-        item.pinned = true;
+        item.pinned = pinned;
         item.date = DateTime::from_timestamp(r.date, 0).unwrap_or_else(Utc::now);
         Some(item)
     }
@@ -206,6 +215,10 @@ pub struct State {
     pub confirm_clear: bool,
     /// Reloj del nácar: cambia en cada cuadro de la ventana abierta, para que Rune lo dibuje.
     pub clock: f32,
+    /// La configuración, tal como está en disco.
+    pub prefs: Settings,
+    /// A la derecha se ve la configuración en vez de la copia elegida.
+    pub settings_open: bool,
 }
 
 impl Default for State {
@@ -230,6 +243,8 @@ impl Default for State {
             hovered: None,
             confirm_clear: false,
             clock: 0.0,
+            prefs: Settings::default(),
+            settings_open: false,
         }
     }
 }
@@ -254,6 +269,10 @@ impl State {
     }
 
     pub fn save(&mut self, mut new: Item) {
+        if self.prefs.ignores(&new.source) {
+            return;
+        }
+        let secret = new.secret;
         let before = self.selected_item().map(|i| i.id);
         if let Some(n) = self.items.iter().position(|i| i.same_as(&new)) {
             let old = self.items.remove(n);
@@ -270,6 +289,37 @@ impl State {
         let at = before.and_then(|id| self.rows().position(|i| i.id == id));
         if let Some(n) = at.filter(|_| self.is_open) {
             (self.selected, self.form) = (n, form);
+        }
+        if secret && let Some(m) = self.prefs.forget_secrets {
+            self.forget_later(u64::from(m) * 60);
+        }
+        self.persist_history();
+    }
+
+    /// Despierta pasados esos segundos para olvidar lo que ya caducó.
+    fn forget_later(&self, seconds: u64) {
+        let Some(handle) = self.handle.clone() else { return };
+        let _ = std::thread::Builder::new().name("forget".into()).spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(seconds + 1));
+            handle.update(|s, _| s.forget_expired());
+        });
+    }
+
+    /// Quita las claves que ya cumplieron su espera y lo que pasó el tiempo que se guarda el
+    /// historial. Las fijas no caducan.
+    pub fn forget_expired(&mut self) {
+        let secrets = self.prefs.forget_secrets.map(|m| i64::from(m) * 60);
+        let oldest = self.prefs.keep.max_age();
+        let before = self.items.len();
+        self.items.retain(|i| {
+            i.pinned
+                || !((i.secret && secrets.is_some_and(|t| i.age() >= t)) || oldest.is_some_and(|t| i.age() >= t))
+        });
+        if self.items.len() != before {
+            let selected = self.selected;
+            self.filter();
+            self.selected = selected.min(self.rows().count().saturating_sub(1));
+            self.persist_history();
         }
     }
 
@@ -301,6 +351,7 @@ impl State {
             source: tr("Cálculo", "Calculation").into(),
             image: None,
             pinned: false,
+            secret: false,
             html: None,
             files: Vec::new(),
             date: Utc::now(),
@@ -335,6 +386,7 @@ impl State {
         let selected = self.rows().position(|i| i.id == id).unwrap_or(0);
         (self.selected, self.form) = (selected, form);
         self.persist();
+        self.persist_history();
     }
 
     pub fn delete(&mut self) {
@@ -344,6 +396,7 @@ impl State {
         if pinned {
             self.persist();
         }
+        self.persist_history();
         self.filter();
         let last = self.rows().count().saturating_sub(1);
         self.selected = selected.min(last);
@@ -354,6 +407,7 @@ impl State {
         self.items.retain(|i| i.pinned);
         self.confirm_clear = false;
         self.filter();
+        self.persist_history();
     }
 
     /// El botón de vaciar pide un segundo clic antes de borrar.
@@ -403,21 +457,120 @@ impl State {
         }
     }
 
-    /// Carga las copias fijas de la sesión anterior.
-    pub fn load_pinned(&mut self) {
-        for r in store::load() {
-            if let Some(mut item) = Item::from_record(r) {
+    /// Carga las copias fijas de la sesión anterior y, si se guarda, el resto del historial.
+    pub fn load_saved(&mut self) {
+        let history = if self.prefs.keep == Keep::Off { Vec::new() } else { store::load(Shelf::History) };
+        let records = store::load(Shelf::Pinned).into_iter().map(|r| (r, true)).chain(history.into_iter().map(|r| (r, false)));
+        for (r, pinned) in records {
+            if let Some(mut item) = Item::from_record(r, pinned) {
                 item.id = self.next_id;
                 self.next_id += 1;
                 self.items.push(item);
             }
         }
         self.filter();
+        self.forget_expired();
     }
 
     /// Guarda las copias fijas, en su orden.
     fn persist(&self) {
-        store::save(self.items.iter().filter(|i| i.pinned).map(Item::record).collect());
+        store::save(Shelf::Pinned, self.items.iter().filter(|i| i.pinned).map(Item::record).collect());
+    }
+
+    /// Guarda el resto del historial si así se pidió. Quedan fuera las claves y las imágenes,
+    /// que pesan demasiado para reescribirlas en cada copia.
+    fn persist_history(&self) {
+        if self.prefs.keep == Keep::Off || self.handle.is_none() {
+            return;
+        }
+        let records = self.items.iter().filter(|i| !i.pinned && !i.secret && i.image.is_none()).map(Item::record).collect();
+        store::save(Shelf::History, records);
+    }
+
+    /// El panel grande: ampliado a mano o mostrando la configuración.
+    pub fn large(&self) -> bool {
+        self.expanded || self.settings_open
+    }
+
+    // ------------------------------------------------------------ configuración
+
+    /// Abre la ventana, si hace falta, con la configuración a la derecha.
+    pub fn open_settings(&mut self) {
+        if !self.is_open {
+            self.open();
+        }
+        self.settings_open = true;
+        self.reposition();
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.reposition();
+    }
+
+    /// Escribe la configuración en disco sin pisar la posición, que se guarda aparte.
+    fn save_prefs(&self) {
+        let prefs = self.prefs.clone();
+        platform::update_settings(move |a| {
+            let position = a.position;
+            *a = prefs;
+            a.position = position;
+        });
+    }
+
+    pub fn toggle_win_v(&mut self) {
+        self.prefs.win_v = !self.prefs.win_v;
+        platform::capture_win_v(self.prefs.win_v);
+        self.save_prefs();
+    }
+
+    pub fn toggle_startup(&mut self) {
+        self.prefs.start_with_windows = !self.prefs.start_with_windows;
+        platform::set_start_with_windows(self.prefs.start_with_windows);
+        self.save_prefs();
+    }
+
+    pub fn set_keep(&mut self, keep: Keep) {
+        self.prefs.keep = keep;
+        self.save_prefs();
+        if keep == Keep::Off {
+            store::save(Shelf::History, Vec::new());
+        } else {
+            self.forget_expired();
+            self.persist_history();
+        }
+    }
+
+    pub fn set_forget_secrets(&mut self, minutes: Option<u32>) {
+        self.prefs.forget_secrets = minutes;
+        self.save_prefs();
+        self.forget_expired();
+        // Las claves que ya están en la lista se olvidan con la espera nueva.
+        if let Some(m) = minutes
+            && let Some(age) = self.items.iter().filter(|i| i.secret && !i.pinned).map(Item::age).max()
+        {
+            self.forget_later((i64::from(m) * 60 - age).max(0) as u64);
+        }
+    }
+
+    pub fn toggle_ignored(&mut self, app: &str) {
+        if let Some(n) = self.prefs.ignored.iter().position(|a| a.eq_ignore_ascii_case(app)) {
+            self.prefs.ignored.remove(n);
+        } else {
+            self.prefs.ignored.push(app.to_owned());
+        }
+        self.save_prefs();
+    }
+
+    /// Las apps que se pueden ignorar: las ya ignoradas y las que copiaron algo en esta sesión.
+    pub fn known_apps(&self) -> Vec<String> {
+        let mut apps: Vec<String> = self.prefs.ignored.clone();
+        for i in &self.items {
+            if !i.source.is_empty() && !apps.iter().any(|a| a.eq_ignore_ascii_case(&i.source)) {
+                apps.push(i.source.clone());
+            }
+        }
+        apps
     }
 
     pub fn open(&mut self) {
@@ -427,7 +580,7 @@ impl State {
         platform::remember_target();
         (self.is_open, self.focused) = (true, false);
         self.opening = self.opening.wrapping_add(1);
-        self.expanded = false;
+        (self.expanded, self.settings_open) = (false, false);
         self.search.clear();
         self.filter();
         if let Some(handle) = &self.handle {
@@ -447,13 +600,16 @@ impl State {
     /// Cambia de tamaño. Si el panel grande no cabe donde está, se corre lo justo; al achicarlo
     /// vuelve a su lugar.
     pub fn toggle_expanded(&mut self) {
+        if self.settings_open {
+            return self.close_settings();
+        }
         self.expanded = !self.expanded;
         self.reposition();
     }
 
     fn reposition(&self) {
         if let (Some(handle), Some(p)) = (&self.handle, self.position) {
-            handle.set_position(platform::fit_on_screen(p, view::WINDOW, view::panel(self.expanded)));
+            handle.set_position(platform::fit_on_screen(p, view::WINDOW, view::panel(self.large())));
         }
     }
 
@@ -478,7 +634,7 @@ impl State {
             }
             Phase::Up => {
                 if self.grab.take().is_some_and(|(_, _, moved)| moved) {
-                    self.position = self.position.map(|p| platform::fit_on_screen(p, view::WINDOW, view::panel(self.expanded)));
+                    self.position = self.position.map(|p| platform::fit_on_screen(p, view::WINDOW, view::panel(self.large())));
                     self.reposition();
                     let position = self.position;
                     platform::update_settings(|s| s.position = position);
@@ -524,6 +680,7 @@ impl State {
             if pinned {
                 self.persist();
             }
+            self.persist_history();
         }
         self.close();
         platform::deliver(delivery, paste);
@@ -531,6 +688,14 @@ impl State {
 
     pub fn paste(&mut self) {
         self.deliver(true);
+    }
+
+    /// Ctrl + 1…9: pega esa fila de la lista sin tener que elegirla antes.
+    pub fn paste_nth(&mut self, n: usize) {
+        if n < self.rows().count() {
+            self.select(n);
+            self.paste();
+        }
     }
 
     pub fn copy(&mut self) {
@@ -611,13 +776,48 @@ mod tests {
         ];
         for content in clips {
             let item = Item::from_clip(Clip { content, source: "Figma".into() }).unwrap();
-            let back = Item::from_record(item.record()).unwrap();
+            let back = Item::from_record(item.record(), true).unwrap();
             assert!(back.pinned);
             assert!(back.same_as(&item));
             assert_eq!((back.source.as_str(), back.date.timestamp()), ("Figma", item.date.timestamp()));
             assert_eq!(back.reading.name, item.reading.name);
             assert_eq!(back.html, item.html);
         }
+    }
+
+    #[test]
+    fn copies_from_an_ignored_app_are_not_kept() {
+        let mut s = State::default();
+        s.prefs.ignored = vec!["prueba".into()];
+        copy_text(&mut s, "secreto del banco");
+        assert!(s.is_empty());
+        s.prefs.ignored.clear();
+        copy_text(&mut s, "ahora sí");
+        assert_eq!(names(&s).len(), 1);
+    }
+
+    #[test]
+    fn expired_secrets_and_old_copies_are_forgotten_but_pinned_stay() {
+        let mut s = State::default();
+        s.prefs.forget_secrets = Some(5);
+        copy_text(&mut s, "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
+        copy_text(&mut s, "sk-proj-4fJ8kLmN2pQrS7tUvWxYz0aBcDeFgHiJ");
+        copy_text(&mut s, "una nota cualquiera");
+        assert!(s.items.iter().filter(|i| i.secret).count() == 2);
+        s.select(1);
+        s.toggle_pin();
+        let ten_minutes_ago = Utc::now() - chrono::Duration::minutes(10);
+        s.items.iter_mut().for_each(|i| i.date = ten_minutes_ago);
+        s.forget_expired();
+        assert_eq!(s.items.len(), 2, "se va la clave suelta; quedan la fija y la nota");
+        assert!(s.items.iter().all(|i| !i.secret || i.pinned));
+
+        s.prefs.keep = Keep::Day;
+        let two_days_ago = Utc::now() - chrono::Duration::days(2);
+        s.items.iter_mut().for_each(|i| i.date = two_days_ago);
+        s.forget_expired();
+        assert_eq!(s.items.len(), 1);
+        assert!(s.items[0].pinned);
     }
 
     #[test]

@@ -11,7 +11,7 @@ A clipboard history for Windows that knows what you copied and lets you paste it
 - **Knows what you copied.** Colors, links, JSON, JWTs, curl commands, dates and timestamps, lists of numbers and plain text each get their own preview.
 - **Pastes it in another form.** JSON as TypeScript, Zod or Pydantic. A color as RGB, HSL, OKLCH or a CSS variable. A link without trackers or as Markdown. A curl command as `fetch` or `httpx`. Numbers as a sum, an average or a JSON list.
 - **Fast and light.** It opens in about 40 ms. While hidden it draws nothing and uses no CPU.
-- **Private by default.** The history lives in memory. Only pinned items are saved, encrypted with your Windows account. Content that password managers mark as private is never stored.
+- **Private by default.** The history lives in memory unless you ask Nácar to keep it, and whatever is saved is encrypted with your Windows account. API keys and tokens forget themselves after a few minutes, apps you choose are ignored, and content that password managers mark as private is never stored.
 - **Stays out of the way.** Drag it anywhere and it reopens there.
 - **Speaks your language.** English or Spanish, following the Windows display language.
 
@@ -31,11 +31,11 @@ cargo build --release
 
 The Rust toolchain version is pinned in `rust-toolchain.toml`, and `rustup` installs it on the first build.
 
-The first time you open `nacar.exe`, Nácar installs itself for your user, with no admin rights. It copies itself to `%LOCALAPPDATA%\Programs\Nacar`, adds a Start menu entry and an entry in Settings > Apps, and starts with Windows. After that, the build folder can be deleted. To remove it, use **Uninstall** in Settings > Apps or in the tray menu: it also deletes pinned items and settings.
+The first time you open `nacar.exe`, Nácar installs itself for your user, with no admin rights. It copies itself to `%LOCALAPPDATA%\Programs\Nacar`, adds a Start menu entry and an entry in Settings > Apps, and starts with Windows. After that, the build folder can be deleted. To remove it, use **Uninstall** in Settings > Apps or in the tray menu: it also deletes the saved history, pinned items and settings.
 
 ## Usage
 
-`Win + V` or `Ctrl + Alt + V` opens it, and it pastes into the window you were in. While Nácar is running it takes over `Win + V` with a keyboard hook. Windows settings are left untouched, and the built-in history comes back when Nácar exits. The tray icon turns `Win + V` and startup with Windows on or off, and puts the window back in the center.
+`Win + V` or `Ctrl + Alt + V` opens it, and it pastes into the window you were in. While Nácar is running it takes over `Win + V` with a keyboard hook. Windows settings are left untouched, and the built-in history comes back when Nácar exits. The sliders button next to the search box, `Ctrl + ,` or **Settings…** in the tray menu opens the settings: `Win + V`, startup with Windows, keeping the history after closing, how soon keys and tokens are forgotten, and which apps to ignore. The tray menu also puts the window back in the center.
 
 | Key | Action |
 | --- | --- |
@@ -46,17 +46,21 @@ The first time you open `nacar.exe`, Nácar installs itself for your user, with 
 | `Tab` | Expand or shrink the panel |
 | `Ctrl + P` | Pin the entry to the top, or unpin it |
 | `Delete` | Remove the entry (with an empty search box) |
+| `Ctrl + 1` … `Ctrl + 9` | Paste that row right away; the first nine rows show their number |
+| `Ctrl + ,` | Open or close the settings |
+| `Esc` | Close |
 
 The selected row, or the one under the pointer, also has pin and delete buttons. **Clear history**, at the end of the list, removes everything that is not pinned and asks first.
-| `Esc` | Close |
 
 Typing filters the history. An expression such as `12990*1.19` shows its result.
 
 ![The expanded panel](docs/img/en/expanded.png)
 
+![Settings](docs/img/en/settings.png)
+
 ## Privacy
 
-The history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. Next to it, `settings.txt` keeps the `Win + V` and startup preferences and the window position. Nothing else you copy is written to disk. The keyboard hook only reacts to `Win + V` and records nothing.
+By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. The keyboard hook only reacts to `Win + V` and records nothing.
 
 To try another language, set `NACAR_LANG` to `en` or `es` before starting it.
 

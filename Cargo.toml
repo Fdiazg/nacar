@@ -1,6 +1,6 @@
 [package]
 name = "nacar"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -9,11 +9,20 @@ keywords = ["clipboard", "windows", "clipboard-manager", "rune"]
 categories = ["gui"]
 description = "A Windows clipboard history that knows what you copied and pastes it in another form"
 
+[features]
+# Herramientas de Rune para `--snap` y las capturas del README; fuera del ejecutable que se instala.
+snap = ["rune/devtools"]
+
 [workspace]
 exclude = [".deps"]
 
 [dependencies]
-rune = { path = ".deps/rune/crates/rune" }
+# Solo las funciones de Rune que Nácar usa: sin video, PDF, corrector, web ni otros sistemas.
+rune = { path = ".deps/rune/crates/rune", default-features = false, features = [
+  "full-runtime", "text-full", "text-edit", "icons", "desktop-shell", "accessibility",
+  "autohint", "tt-hinting", "png", "wgsl-compiler", "uber-shaders", "layer-effects",
+  "retained-paint", "partial-damage", "cpu-boot",
+] }
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

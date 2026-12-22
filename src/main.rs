@@ -12,7 +12,6 @@ mod store;
 mod typegen;
 mod view;
 
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use history::{Item, State};
@@ -79,6 +78,10 @@ fn main() {
                 s.cycle_form(1);
                 s.expanded = true;
             }),
+            ("settings", |s| {
+                s.sample();
+                s.settings_open = true;
+            }),
             ("calculation", |s| {
                 s.sample();
                 s.search = rune::TextEdit::new("12990*1.19");
@@ -104,13 +107,16 @@ fn main() {
     let handle = app.handle();
     let own = handle.clone();
     let settings = platform::load_settings();
+    let prefs = settings.clone();
     let mut app = app.init(move || {
         let mut s = State::default();
-        s.position = settings.position;
+        s.position = prefs.position;
+        // Las capturas usan los ajustes de fábrica: nunca escriben sobre lo guardado de verdad.
+        s.prefs = if headless { platform::Settings::default() } else { prefs };
+        s.handle = Some(own.clone());
         if !headless {
-            s.load_pinned();
+            s.load_saved();
         }
-        s.handle = Some(own);
         s
     });
 
@@ -126,16 +132,15 @@ fn main() {
         platform::on_win_v(move || h.update(|s, _| s.open()));
         platform::capture_win_v(settings.win_v);
         platform::set_start_with_windows(settings.start_with_windows);
-        std::mem::forget(tray(handle, settings));
+        std::mem::forget(tray(handle));
     }
     app.run();
 }
 
-fn menu(a: platform::Settings) -> Vec<TrayItem> {
+fn menu() -> Vec<TrayItem> {
     vec![
         TrayItem::action("open", tr("Abrir (Ctrl + Alt + V)", "Open (Ctrl + Alt + V)")),
-        TrayItem::check("win-v", tr("Usar Win + V", "Use Win + V"), a.win_v),
-        TrayItem::check("startup", tr("Iniciar con Windows", "Start with Windows"), a.start_with_windows),
+        TrayItem::action("settings", tr("Configuración…", "Settings…")),
         TrayItem::action("center", tr("Volver al centro", "Reset position")),
         TrayItem::Separator,
         TrayItem::action("clear", tr("Vaciar historial", "Clear history")),
@@ -144,14 +149,13 @@ fn menu(a: platform::Settings) -> Vec<TrayItem> {
     ]
 }
 
-fn tray(handle: rune::AppHandle<State>, settings: platform::Settings) -> Arc<Mutex<Option<Tray>>> {
-    let tray_slot: Arc<Mutex<Option<Tray>>> = Arc::default();
-    let (inner, state) = (tray_slot.clone(), Mutex::new(settings));
-    let spec = TraySpec::new("dev.nacar.app", "Nácar", tray_icon(32)).tooltip("Nácar").menu(menu(settings));
-    let created = Tray::new(spec, move |ev| match ev {
+fn tray(handle: rune::AppHandle<State>) -> Option<Tray> {
+    let spec = TraySpec::new("dev.nacar.app", "Nácar", tray_icon(32)).tooltip("Nácar").menu(menu());
+    Tray::new(spec, move |ev| match ev {
         TrayEvent::Activate { .. } => handle.update(|s, _| s.open()),
         TrayEvent::Menu(id) => match id.as_str() {
             "open" => handle.update(|s, _| s.open()),
+            "settings" => handle.update(|s, _| s.open_settings()),
             "center" => handle.update(|s, _| s.recenter()),
             "clear" => handle.update(|s, _| s.clear()),
             "uninstall" => {
@@ -160,31 +164,11 @@ fn tray(handle: rune::AppHandle<State>, settings: platform::Settings) -> Arc<Mut
                 }
             }
             "quit" => handle.quit(),
-            which @ ("win-v" | "startup") => {
-                let Ok(mut on) = state.lock() else { return };
-                if which == "win-v" {
-                    on.win_v = !on.win_v;
-                    platform::capture_win_v(on.win_v);
-                } else {
-                    on.start_with_windows = !on.start_with_windows;
-                    platform::set_start_with_windows(on.start_with_windows);
-                }
-                let updated = *on;
-                platform::update_settings(|a| (a.win_v, a.start_with_windows) = (updated.win_v, updated.start_with_windows));
-                if let Ok(t) = inner.lock()
-                    && let Some(t) = t.as_ref()
-                {
-                    t.set_menu(menu(*on));
-                }
-            }
             _ => {}
         },
         _ => {}
-    });
-    if let (Ok(t), Ok(mut l)) = (created, tray_slot.lock()) {
-        *l = Some(t);
-    }
-    tray_slot
+    })
+    .ok()
 }
 
 /// Una perla: disco con las mismas bandas de color que el nácar.

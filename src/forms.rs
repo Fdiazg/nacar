@@ -819,8 +819,61 @@ impl Calculator<'_> {
     }
 }
 
+/// Claves de API, tokens y llaves privadas: lo que no conviene que se quede en el historial.
+pub fn looks_secret(text: &str) -> bool {
+    let t = text.trim();
+    if t.contains("-----BEGIN") && t.contains("PRIVATE KEY") {
+        return true;
+    }
+    let words: Vec<&str> = t.split_whitespace().collect();
+    if words.len() > 1 {
+        // «Bearer …» o «Authorization: Bearer …».
+        return words.len() <= 3 && t.to_lowercase().contains("bearer") && words.last().is_some_and(|w| token_like(w));
+    }
+    const PREFIXES: [&str; 20] = [
+        "sk-", "sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "xoxb-",
+        "xoxp-", "AKIA", "ASIA", "AIza", "ya29.", "npm_", "pypi-", "hf_", "eyJ",
+    ];
+    (t.len() >= 20 && PREFIXES.iter().any(|p| t.starts_with(p))) || token_like(t)
+}
+
+/// Una sola palabra larga que mezcla mayúsculas, minúsculas y dígitos, como un token. Los
+/// hashes y los UUID, en hexadecimal sin mayúsculas, no cuentan.
+fn token_like(w: &str) -> bool {
+    (32..=512).contains(&w.len())
+        && !w.contains("://")
+        && w.chars().all(|c| c.is_ascii_alphanumeric() || "-_=+/.".contains(c))
+        && w.chars().any(|c| c.is_ascii_uppercase())
+        && w.chars().any(|c| c.is_ascii_lowercase())
+        && w.chars().any(|c| c.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secrets_are_recognized_and_ordinary_text_is_not() {
+        for t in [
+            "sk-proj-4fJ8kLmN2pQrS7tUvWxYz0aBcDeFgHiJ",
+            "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+            "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.x9Kq2LmZpQ7rTt",
+            "AKIAIOSFODNN7EXAMPLE",
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
+            "q8ZrT2vLm9XwP4kNa7Bc3Df6Gh1Jk5Lm0Np",
+        ] {
+            assert!(looks_secret(t), "{t}");
+        }
+        for t in [
+            "te confirmo la reunión del jueves",
+            "3454d51a2d1aace81c808c8dda7691a08ec4cff2",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "https://github.com/Fdiazg/nacar/releases/download/v0.2.0/nacar.exe",
+            "C:/Users/fdiaz/AppData/Local/Programs/Nacar/nacar.exe",
+            "#E4572E",
+        ] {
+            assert!(!looks_secret(t), "{t}");
+        }
+    }
+
     use super::*;
 
     fn value(text: &str, name: &str) -> String {

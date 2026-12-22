@@ -9,6 +9,7 @@ use crate::forms::{Face, Kind};
 use crate::history::{Item, State};
 use crate::i18n::tr;
 use crate::material::SLOT;
+use crate::platform::{Keep, SECRET_MINUTES};
 
 pub const SANS: &str = "Instrument Sans";
 pub const MONO: &str = "Red Hat Mono";
@@ -37,8 +38,8 @@ pub fn panel(expanded: bool) -> (f32, f32) {
 }
 
 pub fn view(s: &State, _: &mut Cx<State>) -> El {
-    let (w, h) = panel(s.expanded);
-    let list_width = if s.expanded { 290.0 } else { 226.0 };
+    let (w, h) = panel(s.large());
+    let list_width = if s.large() { 290.0 } else { 226.0 };
     let target = s.selected as f32 * 0.17 + s.form as f32 * 0.07;
 
     let panel = el()
@@ -76,7 +77,7 @@ pub fn view(s: &State, _: &mut Cx<State>) -> El {
                         .child(history_list(s, list_width))
                         .child(clear_button(s)),
                 )
-                .child(right_pane(s)),
+                .child(if s.settings_open { settings_pane(s) } else { right_pane(s) }),
         )
         .child(
             row()
@@ -130,6 +131,22 @@ fn search_bar(s: &State) -> El {
             .on_input_key(on_key)
             .on_submit(|s: &mut State, _: &mut Tx| s.paste()),
     )
+    .child(
+        el().key("open-settings")
+            .role("button")
+            .label(tr("Configuración", "Settings"))
+            .checked(s.settings_open)
+            .size(28.0, 28.0)
+            .radius(8.0)
+            .center()
+            .fill(if s.settings_open { Color::WHITE.alpha(0.12) } else { Color::TRANSPARENT })
+            .hover_fill(Color::WHITE.alpha(0.14))
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                tx.instant();
+                if s.settings_open { s.close_settings() } else { s.open_settings() }
+            })
+            .child(icon(&icons::SLIDERS, 15.0).color(if s.settings_open { c("#a4f0c4") } else { c("#b9d5cf") })),
+    )
 }
 
 /// Las teclas que mandan sobre la lista; las demás escriben en el buscador.
@@ -142,11 +159,15 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Right => s.cycle_form(1),
         Key::Left => s.cycle_form(-1),
         Key::Enter => s.paste(),
+        Key::Escape if s.settings_open => s.close_settings(),
         Key::Escape => s.close(),
+        Key::Command(',') if s.settings_open => s.close_settings(),
+        Key::Command(',') => s.open_settings(),
         Key::Tab => s.toggle_expanded(),
         Key::Delete if ev.mods.shift || s.search.text.is_empty() => s.delete(),
         Key::Command('p') => s.toggle_pin(),
         Key::Command('c') if s.search.anchor == s.search.focus => s.copy(),
+        Key::Command(d @ '1'..='9') => s.paste_nth(d as usize - '1' as usize),
         _ => return false,
     }
     // Atajos de teclado: cientos al día, así que cambian sin animar.
@@ -231,7 +252,8 @@ fn item_row(s: &State, i: &Item, n: usize) -> El {
 fn row_actions(s: &State, i: &Item, n: usize) -> El {
     let id = i.id;
     if s.hovered != Some(id) && s.selected != n {
-        return if i.pinned { icon(&icons::PIN, 14.0).color(c("#a4f0c4")).inert() } else { el() };
+        let pin = if i.pinned { icon(&icons::PIN, 14.0).color(c("#a4f0c4")) } else { el() };
+        return row().gap(8.0).center_y().inert().child(pin).child(shortcut_cap(n));
     }
     let button = |key: &str, drawing: &'static rune::Icon, label: &'static str, tone: Color| {
         el().key(key.to_owned())
@@ -259,6 +281,18 @@ fn row_actions(s: &State, i: &Item, n: usize) -> El {
             tx.instant();
             s.delete_id(id);
         }))
+}
+
+/// La tecla que pega esta fila con Ctrl: solo las nueve primeras tienen una.
+fn shortcut_cap(n: usize) -> El {
+    if n >= 9 {
+        return el();
+    }
+    el().size(18.0, 18.0)
+        .radius(5.0)
+        .center()
+        .border(1.0, Color::WHITE.alpha(0.14))
+        .child(text((n + 1).to_string()).font(DETAIL.lh(15.0)).color(ink(0.45)))
 }
 
 /// Vacía lo que no está fijo; el primer clic solo pide confirmación. Queda al fondo de la
@@ -363,6 +397,199 @@ fn right_pane(s: &State) -> El {
                 ),
         )
         .child(forms)
+}
+
+/// La configuración ocupa el lugar de la pieza elegida; cada cambio se guarda al instante.
+fn settings_pane(s: &State) -> El {
+    let p = &s.prefs;
+    let header = row()
+        .key("settings-header")
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(text(tr("Configuración", "Settings")).font(TextStyle::new(17.0, 620.0).lh(22.0)).color(ink(1.0)).grow(1.0))
+        .child(
+            el().key("close-settings")
+                .role("button")
+                .label(tr("Volver a la copia", "Back to the copy"))
+                .size(28.0, 28.0)
+                .radius(8.0)
+                .center()
+                .hover_fill(Color::WHITE.alpha(0.14))
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    s.close_settings();
+                })
+                .child(icon(&icons::CLOSE, 15.0).color(c("#b9d5cf"))),
+        );
+
+    let mut keep = row().key("keep").role("radiogroup").w_full().flex_wrap().gap(4.0);
+    for k in Keep::ALL {
+        keep = keep.child(chip(format!("keep-{k:?}"), k.label(), p.keep == k, move |s| s.set_keep(k)));
+    }
+
+    let mut secrets = row().key("secrets").role("radiogroup").w_full().flex_wrap().gap(4.0);
+    secrets = secrets.child(chip("secrets-never".into(), tr("Nunca", "Never"), p.forget_secrets.is_none(), |s| {
+        s.set_forget_secrets(None)
+    }));
+    for m in SECRET_MINUTES {
+        let label = if m == 60 { tr("1 hora", "1 hour").to_owned() } else { format!("{m} min") };
+        secrets = secrets.child(chip(format!("secrets-{m}"), label, p.forget_secrets == Some(m), move |s| {
+            s.set_forget_secrets(Some(m))
+        }));
+    }
+
+    let known = s.known_apps();
+    let mut apps = row().key("apps").w_full().flex_wrap().gap(4.0);
+    if known.is_empty() {
+        apps = apps.child(
+            text(tr("Copia algo desde una app y aparecerá aquí.", "Copy something from an app and it shows up here."))
+                .font(DETAIL.lh(16.0))
+                .color(ink(0.6)),
+        );
+    }
+    for (n, app) in known.into_iter().enumerate() {
+        let on = p.ignores(&app);
+        let name = app.clone();
+        apps = apps.child(chip(format!("app-{n}"), app, on, move |s| s.toggle_ignored(&name)));
+    }
+
+    let body = col()
+        .key("settings")
+        .w_full()
+        .h_full()
+        .radius(13.0)
+        .clip_rounded(13.0)
+        .fill(c("#050f11").alpha(0.84))
+        .scroll(ScrollSpec::default())
+        .scroll_edge_fade(20.0)
+        .child(
+            col()
+                .w_full()
+                .px(20.0)
+                .py(16.0)
+                .gap(16.0)
+                .child(header)
+                .child(setting(
+                    "win-v",
+                    tr("Abrir con Win + V", "Open with Win + V"),
+                    tr(
+                        "Apagado, Win + V vuelve al historial de Windows. Ctrl + Alt + V siempre abre Nácar.",
+                        "When off, Win + V opens the Windows history again. Ctrl + Alt + V always opens Nácar.",
+                    ),
+                    switch("win-v-switch", tr("Abrir con Win + V", "Open with Win + V"), p.win_v, State::toggle_win_v),
+                ))
+                .child(setting(
+                    "startup",
+                    tr("Iniciar con Windows", "Start with Windows"),
+                    tr("Nácar arranca sola al iniciar sesión.", "Nácar starts when you sign in."),
+                    switch("startup-switch", tr("Iniciar con Windows", "Start with Windows"), p.start_with_windows, State::toggle_startup),
+                ))
+                .child(divider())
+                .child(
+                    col().w_full().gap(10.0)
+                        .child(setting(
+                            "keep-title",
+                            tr("Guardar el historial al cerrar", "Keep history after closing"),
+                            tr(
+                                "Cifrado con tu cuenta de Windows. Las imágenes y las claves no se guardan; las fijas, siempre.",
+                                "Encrypted with your Windows account. Images and secrets are not kept; pinned items always are.",
+                            ),
+                            el(),
+                        ))
+                        .child(keep),
+                )
+                .child(
+                    col().w_full().gap(10.0)
+                        .child(setting(
+                            "secrets-title",
+                            tr("Olvidar claves y tokens", "Forget keys and tokens"),
+                            tr(
+                                "Claves de API, tokens y llaves privadas desaparecen solos pasado este tiempo, salvo si los fijas.",
+                                "API keys, tokens and private keys disappear after this long, unless you pin them.",
+                            ),
+                            el(),
+                        ))
+                        .child(secrets),
+                )
+                .child(
+                    col().w_full().gap(10.0)
+                        .child(setting(
+                            "apps-title",
+                            tr("Ignorar apps", "Ignore apps"),
+                            tr(
+                                "Lo que copies desde las apps marcadas no entra al historial.",
+                                "Whatever you copy from the marked apps stays out of the history.",
+                            ),
+                            el(),
+                        ))
+                        .child(apps),
+                ),
+        );
+    col().key("right").grow(1.0).min_w(0.0).h_full().padding(14.0).child(body)
+}
+
+/// Un ajuste: nombre y explicación a la izquierda, su control a la derecha.
+fn setting(key: &str, title: &'static str, hint: &'static str, control: El) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(16.0)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(text(title).font(NAME.lh(18.0)).color(ink(1.0)))
+                .child(text(hint).font(DETAIL.lh(16.0)).color(c("#a9bdbb")).wrap()),
+        )
+        .child(control)
+}
+
+fn switch(key: &str, label: &'static str, on: bool, press: fn(&mut State)) -> El {
+    let track = row()
+        .key(key.to_owned())
+        .role("switch")
+        .label(label)
+        .checked(on)
+        .w(38.0)
+        .h(22.0)
+        .padding(3.0)
+        .radius(11.0)
+        .center_y()
+        .fill(if on { c("#a4f0c4") } else { Color::WHITE.alpha(0.16) })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            press(s);
+        });
+    let knob = el().size(16.0, 16.0).radius(8.0).fill(if on { c("#06211f") } else { Color::WHITE.alpha(0.9) }).inert();
+    if on { track.justify_end().child(knob) } else { track.child(knob) }
+}
+
+/// Una opción entre varias, con el mismo dibujo que las formas de pegar.
+fn chip(key: String, label: impl Into<String>, on: bool, press: impl Fn(&mut State) + Send + Sync + 'static) -> El {
+    let label = label.into();
+    row()
+        .key(key)
+        .role("radio")
+        .label(label.clone())
+        .checked(on)
+        .h(27.0)
+        .px(10.0)
+        .center_y()
+        .radius(14.0)
+        .fill(if on { c("#f3fffb") } else { Color::WHITE.alpha(0.07) })
+        .hover_fill(if on { c("#f3fffb") } else { Color::WHITE.alpha(0.14) })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            press(s);
+        })
+        .child(text(label).font(TextStyle::new(12.0, 550.0)).color(if on { c("#06211f") } else { ink(1.0) }))
+}
+
+fn divider() -> El {
+    el().w_full().h(1.0).fill(Color::WHITE.alpha(0.08))
 }
 
 fn face_view(s: &State, i: &Item) -> El {
@@ -517,5 +744,7 @@ mod icons {
         FILE = "M14 3H7v18h11V7zM14 3v4h4";
         PIN = "M12 16v5M8 3h8M9 3v6l-3 4h12l-3-4V3";
         TRASH = "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3";
+        SLIDERS = "M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4";
+        CLOSE = "M6 6l12 12M18 6L6 18";
     }
 }

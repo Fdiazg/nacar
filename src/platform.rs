@@ -27,7 +27,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL, VK_LCONTROL,
     VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
-use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowRect,
@@ -250,7 +249,6 @@ pub fn release_foreground() {
 /// Windows a veces niega el frente a la primera apertura, mientras crea la ventana, y la deja
 /// detrás. Si en 100 ms no llegó, se pide otra vez tras una tecla muda, que da el permiso.
 pub fn ensure_foreground(title: &'static str) {
-    release_raw_input();
     let turn = OPEN_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = thread::Builder::new().name("foreground".into()).spawn(move || {
         let title = to_wide(title);
@@ -417,15 +415,6 @@ pub fn capture_win_v(on: bool) {
     *current = rx.recv().ok().flatten();
 }
 
-/// La librería de ventanas registra el teclado como entrada directa, y con eso Windows deja de
-/// avisarle al gancho de este mismo proceso mientras su ventana tiene el foco: no se vería soltar
-/// Win ni un segundo Win + V. Aquí nadie usa esa entrada, así que se retira.
-fn release_raw_input() {
-    let keyboard = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
-    // SAFETY: una estructura propia con su tamaño.
-    unsafe { RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32) };
-}
-
 /// Marca las teclas que escribe el propio gancho, para dejarlas pasar.
 const MARK: usize = 0x4E41_4341;
 
@@ -547,8 +536,59 @@ fn fit_in_area(position: Point, window: (f32, f32), panel: (f32, f32), scale: f3
 
 // ---------------------------------------------------------------- ajustes
 
+/// Cuánto tiempo se guarda el historial después de cerrar Nácar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    Off,
+    Day,
+    Week,
+    Month,
+    Always,
+}
+
+impl Keep {
+    pub const ALL: [Keep; 5] = [Keep::Off, Keep::Day, Keep::Week, Keep::Month, Keep::Always];
+
+    fn code(self) -> &'static str {
+        match self {
+            Keep::Off => "no",
+            Keep::Day => "1d",
+            Keep::Week => "7d",
+            Keep::Month => "30d",
+            Keep::Always => "always",
+        }
+    }
+
+    fn from_code(s: &str) -> Option<Keep> {
+        Keep::ALL.into_iter().find(|k| k.code() == s)
+    }
+
+    /// Edad máxima de una copia, en segundos; nada si no caduca.
+    pub fn max_age(self) -> Option<i64> {
+        match self {
+            Keep::Day => Some(86_400),
+            Keep::Week => Some(7 * 86_400),
+            Keep::Month => Some(30 * 86_400),
+            Keep::Off | Keep::Always => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Keep::Off => crate::i18n::tr("No", "Off"),
+            Keep::Day => crate::i18n::tr("1 día", "1 day"),
+            Keep::Week => crate::i18n::tr("7 días", "7 days"),
+            Keep::Month => crate::i18n::tr("30 días", "30 days"),
+            Keep::Always => crate::i18n::tr("Siempre", "Forever"),
+        }
+    }
+}
+
+/// Las esperas que se ofrecen para olvidar una clave copiada, en minutos.
+pub const SECRET_MINUTES: [u32; 4] = [1, 5, 15, 60];
+
 /// Lo único que se guarda en disco.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Win + V abre Nácar.
     pub win_v: bool,
@@ -556,11 +596,24 @@ pub struct Settings {
     pub start_with_windows: bool,
     /// Esquina de la ventana donde se la dejó; nada si sigue en su sitio de fábrica.
     pub position: Option<Point>,
+    /// El historial sobrevive al cierre, y por cuánto tiempo.
+    pub keep: Keep,
+    /// Minutos que dura en el historial una clave o un token; nada si se queda como lo demás.
+    pub forget_secrets: Option<u32>,
+    /// Programas cuyas copias no se guardan, por el nombre que muestra Nácar.
+    pub ignored: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { win_v: true, start_with_windows: true, position: None }
+        Settings {
+            win_v: true,
+            start_with_windows: true,
+            position: None,
+            keep: Keep::Off,
+            forget_secrets: Some(15),
+            ignored: Vec::new(),
+        }
     }
 }
 
@@ -568,25 +621,41 @@ impl Settings {
     fn from_text(s: &str) -> Settings {
         let mut a = Settings::default();
         for (k, v) in s.lines().filter_map(|l| l.split_once('=')) {
+            let v = v.trim();
             match k.trim() {
-                "win_v" => a.win_v = v.trim() != "no",
-                "startup" => a.start_with_windows = v.trim() != "no",
+                "win_v" => a.win_v = v != "no",
+                "startup" => a.start_with_windows = v != "no",
                 "position" => {
                     a.position = v.split_once(',').and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
                 }
+                "history" => a.keep = Keep::from_code(v).unwrap_or(a.keep),
+                "secrets" => a.forget_secrets = if v == "no" { None } else { v.parse().ok().or(a.forget_secrets) },
+                "ignore" if !v.is_empty() => a.ignored.push(v.to_owned()),
                 _ => {}
             }
         }
         a
     }
 
-    fn to_text(self) -> String {
+    fn to_text(&self) -> String {
         let on = |b| if b { "si" } else { "no" };
         let mut s = format!("win_v={}\nstartup={}\n", on(self.win_v), on(self.start_with_windows));
         if let Some((x, y)) = self.position {
             s.push_str(&format!("position={x},{y}\n"));
         }
+        s.push_str(&format!("history={}\n", self.keep.code()));
+        match self.forget_secrets {
+            Some(m) => s.push_str(&format!("secrets={m}\n")),
+            None => s.push_str("secrets=no\n"),
+        }
+        for app in &self.ignored {
+            s.push_str(&format!("ignore={app}\n"));
+        }
         s
+    }
+
+    pub fn ignores(&self, source: &str) -> bool {
+        !source.is_empty() && self.ignored.iter().any(|a| a.eq_ignore_ascii_case(source))
     }
 }
 
@@ -643,12 +712,20 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
-        for a in [Settings::default(), Settings { win_v: false, start_with_windows: false, position: Some((-1200, 40)) }] {
+        let custom = Settings {
+            win_v: false,
+            start_with_windows: false,
+            position: Some((-1200, 40)),
+            keep: Keep::Week,
+            forget_secrets: None,
+            ignored: vec!["1Password".into(), "Excel".into()],
+        };
+        for a in [Settings::default(), custom] {
             assert_eq!(Settings::from_text(&a.to_text()), a);
         }
         // El archivo de la versión anterior, o uno dañado.
         assert_eq!(Settings::from_text("win_v=no\n"), Settings { win_v: false, ..Settings::default() });
-        assert_eq!(Settings::from_text("position=x,3\nbasura"), Settings::default());
+        assert_eq!(Settings::from_text("position=x,3\nbasura\nhistory=mucho\nsecrets=pronto"), Settings::default());
     }
 
     #[test]

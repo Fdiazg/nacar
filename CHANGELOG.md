@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- Settings view, from the sliders button, `Ctrl + ,` or the tray menu: `Win + V`, startup with Windows, keeping the history after closing (1, 7 or 30 days or forever, encrypted), forgetting API keys and tokens after 1 to 60 minutes (15 by default), and a list of apps to ignore.
+- `Ctrl + 1` to `Ctrl + 9` paste that row; the first nine rows show their number.
+
+### Changed
+
+- Rune is built with only the features Nácar uses, for a smaller `nacar.exe`.
+- The tray menu has a **Settings…** entry instead of the `Win + V` and startup checkboxes.
+
+### Removed
+
+- The raw keyboard input workaround, which the new Rune window backend no longer needs.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

@@ -11,7 +11,7 @@ Historial del portapapeles para Windows que sabe qué copiaste y te deja pegarlo
 - **Sabe qué copiaste.** Colores, enlaces, JSON, JWT, comandos curl, fechas y marcas de tiempo, listas de números y texto: cada uno tiene su propia vista.
 - **Lo pega en otra forma.** JSON como TypeScript, Zod o Pydantic. Un color como RGB, HSL, OKLCH o variable CSS. Un enlace sin rastreadores o en Markdown. Un curl como `fetch` o `httpx`. Números como suma, promedio o lista JSON.
 - **Rápida y liviana.** Abre en unos 40 ms. Oculta no dibuja nada ni usa CPU.
-- **Privada por defecto.** El historial vive en memoria. Solo se guardan las copias fijas, cifradas con tu cuenta de Windows. Lo que un gestor de contraseñas marca como privado no se guarda nunca.
+- **Privada por defecto.** El historial vive en memoria salvo que le pidas guardarlo, y lo que se guarda va cifrado con tu cuenta de Windows. Las claves de API y los tokens se olvidan solos a los pocos minutos, las apps que elijas se ignoran, y lo que un gestor de contraseñas marca como privado no se guarda nunca.
 - **No estorba.** Se arrastra a cualquier lugar y se vuelve a abrir ahí.
 - **Habla tu idioma.** Español o inglés, según el idioma de Windows.
 
@@ -31,11 +31,11 @@ cargo build --release
 
 La versión de Rust está fijada en `rust-toolchain.toml`, y `rustup` la instala en la primera compilación.
 
-La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin permisos de administrador. Se copia a `%LOCALAPPDATA%\Programs\Nacar`, aparece en el menú Inicio y en Configuración > Aplicaciones, y arranca con Windows. Desde ahí, la carpeta de compilación se puede borrar. Para quitarla, usa **Desinstalar** en Configuración > Aplicaciones o en el menú de la bandeja: también borra las copias fijas y los ajustes.
+La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin permisos de administrador. Se copia a `%LOCALAPPDATA%\Programs\Nacar`, aparece en el menú Inicio y en Configuración > Aplicaciones, y arranca con Windows. Desde ahí, la carpeta de compilación se puede borrar. Para quitarla, usa **Desinstalar** en Configuración > Aplicaciones o en el menú de la bandeja: también borra el historial guardado, las copias fijas y los ajustes.
 
 ## Uso
 
-`Win + V` o `Ctrl + Alt + V` la abre, y pega en la ventana donde estabas. Mientras Nácar está abierta, intercepta `Win + V` con un gancho de teclado. No cambia los ajustes de Windows, y al salir vuelve el historial de siempre. Desde el icono de la bandeja se activan o desactivan `Win + V` y el inicio con Windows, y se devuelve la ventana al centro.
+`Win + V` o `Ctrl + Alt + V` la abre, y pega en la ventana donde estabas. Mientras Nácar está abierta, intercepta `Win + V` con un gancho de teclado. No cambia los ajustes de Windows, y al salir vuelve el historial de siempre. El botón de ajustes junto al buscador, `Ctrl + ,` o **Configuración…** en el menú de la bandeja abren la configuración: `Win + V`, el inicio con Windows, guardar el historial al cerrar, cuándo olvidar claves y tokens, y qué apps ignorar. El menú de la bandeja también devuelve la ventana al centro.
 
 | Tecla | Hace |
 | --- | --- |
@@ -46,17 +46,21 @@ La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin per
 | `Tab` | Amplía o achica el panel |
 | `Ctrl + P` | Fija la copia arriba, o la suelta |
 | `Supr` | La borra del historial (con el buscador vacío) |
+| `Ctrl + 1` … `Ctrl + 9` | Pega esa fila al tiro; las nueve primeras muestran su número |
+| `Ctrl + ,` | Abre o cierra la configuración |
+| `Esc` | Cierra |
 
 La fila elegida, o la que está bajo el puntero, también tiene botones para fijar y borrar. **Vaciar historial**, al final de la lista, borra todo lo que no está fijo y pregunta antes.
-| `Esc` | Cierra |
 
 Escribir filtra. Una cuenta como `12990*1.19` muestra el resultado.
 
 ![El panel ampliado](docs/img/es/expanded.png)
 
+![La configuración](docs/img/es/settings.png)
+
 ## Privacidad
 
-El historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Al lado, `settings.txt` guarda las preferencias de `Win + V` y de inicio, y el lugar de la ventana. Nada más de lo que copias se escribe en disco. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
+De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
 
 Para probar el otro idioma, define `NACAR_LANG` como `es` o `en` antes de abrirla.
 
