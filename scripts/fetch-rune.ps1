@@ -4,7 +4,7 @@
 # Usage: .\scripts\fetch-rune.ps1
 $ErrorActionPreference = "Stop"
 
-$rev = "4918969f04dce020f63b34e024368a86e5e1857d"
+$rev = "0c8034e502eadf0a622cc61207dd047fb327d48c"
 $root = Split-Path -Parent $PSScriptRoot
 $deps = Join-Path $root ".deps"
 $dest = Join-Path $deps "rune"

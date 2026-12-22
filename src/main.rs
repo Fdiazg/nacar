@@ -18,7 +18,7 @@ use std::time::Duration;
 use history::{Item, State};
 use i18n::tr;
 use rune::{
-    App, AppSpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowOptions, WindowsWindowOptions,
+    App, AppSpec, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowOptions,
 };
 
 pub const TITLE: &str = "Nácar";
@@ -87,18 +87,16 @@ fn main() {
         ],
         ..AppSpec::new(TITLE, view::WINDOW, State::default, view::view)
     };
-    let options = WindowOptions {
-        transparent: true,
-        borderless: true,
-        always_on_top: true,
-        visible: false,
-        resizable: false,
-        ..Default::default()
-    }
-    .windows(WindowsWindowOptions::default().tool_window(true));
+    let options = WindowOptions::default()
+        .transparent(true)
+        .borderless(true)
+        .always_on_top(true)
+        .visible(false)
+        .resizable(false)
+        .windows(|w| w.tool_window(true));
 
     let app = App::new(spec)
-        .configured_options(options)
+        .window_options(options)
         .srgb_blend(true)
         .keep_running()
         .compositor(material::NacreMaterial::default())

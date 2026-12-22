@@ -207,7 +207,7 @@ fn item_row(s: &State, i: &Item, n: usize) -> El {
         .gap(10.0)
         .center_y()
         .radius(11.0)
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.instant();
             if s.selected == n { s.paste() } else { s.select(n) }
         })
@@ -251,11 +251,11 @@ fn row_actions(s: &State, i: &Item, n: usize) -> El {
     row()
         .key("actions")
         .gap(2.0)
-        .child(button("pin", &icons::PIN, pin_label, pin_tone).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .child(button("pin", &icons::PIN, pin_label, pin_tone).on_press(move |s: &mut State, tx: &mut Tx| {
             tx.instant();
             s.toggle_pin_id(id);
         }))
-        .child(button("delete", &icons::TRASH, tr("Borrar", "Delete"), c("#b9d5cf")).on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        .child(button("delete", &icons::TRASH, tr("Borrar", "Delete"), c("#b9d5cf")).on_press(move |s: &mut State, tx: &mut Tx| {
             tx.instant();
             s.delete_id(id);
         }))
@@ -284,7 +284,7 @@ fn clear_button(s: &State) -> El {
             .radius(13.0)
             .fill(if s.confirm_clear { c("#5a1d1d").alpha(0.9) } else { Color::WHITE.alpha(0.06) })
             .hover_fill(if s.confirm_clear { c("#7a2525") } else { Color::WHITE.alpha(0.12) })
-            .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            .on_press(|s: &mut State, tx: &mut Tx| {
                 tx.instant();
                 s.request_clear();
             })
@@ -338,7 +338,7 @@ fn right_pane(s: &State) -> El {
                 .center_y()
                 .radius(14.0)
                 .fill(if on { c("#f3fffb") } else { c("#050f11").alpha(0.74) })
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                .on_press(move |s: &mut State, tx: &mut Tx| {
                     tx.instant();
                     if s.form == n { s.paste() } else { s.form = n }
                 })

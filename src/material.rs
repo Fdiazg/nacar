@@ -1,6 +1,7 @@
 //! Dibuja el nácar en la GPU, dentro del hueco (`El::effect`) que le deja la interfaz.
 
 use rune::compose::{Compositor, DeviceKey, Frame};
+use rune::wgpu;
 use rune::render::CLIP_WGSL;
 
 /// Marca del hueco en la vista. `effect_data` lleva [color al que ir, n.º de apertura, 0, 0].
@@ -35,9 +36,28 @@ impl Gpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // El backend de Rune pide el layout explícito: un uniform que leen los dos shaders.
+        let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nacar"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nacar"),
+            bind_group_layouts: &[Some(&group_layout)],
+            immediate_size: 0,
+        });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("nacar"),
-            layout: None,
+            layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs"),
@@ -65,7 +85,7 @@ impl Gpu {
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("nacar"),
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &group_layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         Gpu { key, format, pipeline, uniform, bind_group }

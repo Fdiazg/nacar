@@ -14,7 +14,6 @@ exclude = [".deps"]
 
 [dependencies]
 rune = { path = ".deps/rune/crates/rune" }
-wgpu = { version = "30", default-features = false }
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -50,14 +49,3 @@ opt-level = 2
 codegen-units = 1
 lto = "fat"
 panic = "abort"
-
-# Rune requires these patches from its consumers; copied from .deps/rune/Cargo.toml.
-[patch.crates-io]
-wgpu-hal = { path = ".deps/rune/vendor/wgpu-hal" }
-naga = { path = ".deps/rune/vendor/naga" }
-winit = { path = ".deps/rune/vendor/winit" }
-sctk-adwaita = { path = ".deps/rune/vendor/sctk-adwaita" }
-parley_engine = { path = ".deps/rune/vendor/parley_engine" }
-accesskit_windows = { path = ".deps/rune/vendor/accesskit_windows" }
-accesskit_atspi_common = { path = ".deps/rune/vendor/accesskit_atspi_common" }
-accesskit_macos = { path = ".deps/rune/vendor/accesskit_macos" }

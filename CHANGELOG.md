@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Updated Rune to `0c8034e` (2026-12-22): its own Win32 backend and GPU layer replace winit and wgpu, with fixes for Windows cursors, hidden windows and DX12.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
