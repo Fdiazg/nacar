@@ -19,7 +19,9 @@ A clipboard history for Windows that knows what you copied and lets you paste it
 
 ## Install
 
-Nácar runs on Windows 11 (64-bit) and has not been tested on Windows 10. There are no prebuilt releases yet; build it from source:
+Nácar runs on Windows 11 (64-bit) and has not been tested on Windows 10. Download `nacar.exe` from the [latest release](https://github.com/Fdiazg/nacar/releases/latest) and open it. The file is not signed, so Windows SmartScreen may warn the first time: choose **More info** and then **Run anyway**.
+
+To build it from source instead:
 
 ```powershell
 .\scripts\fetch-rune.ps1   # once: clones Rune at the pinned revision into .deps/rune

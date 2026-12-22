@@ -1,0 +1,35 @@
+# Al subir una etiqueta vX.Y.Z, compila nacar.exe en Windows y lo publica como release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Rune
+        shell: pwsh
+        run: ./scripts/fetch-rune.ps1
+
+      # rustup lee rust-toolchain.toml e instala la versión fijada.
+      - name: Install toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/nacar.exe
+          generate_release_notes: true

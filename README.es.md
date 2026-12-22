@@ -19,7 +19,9 @@ Historial del portapapeles para Windows que sabe qué copiaste y te deja pegarlo
 
 ## Instalar
 
-Funciona en Windows 11 de 64 bits; no está probada en Windows 10. Todavía no hay versiones compiladas, así que se compila desde el código:
+Funciona en Windows 11 de 64 bits; no está probada en Windows 10. Descarga `nacar.exe` de la [última versión](https://github.com/Fdiazg/nacar/releases/latest) y ábrelo. El archivo no está firmado, así que SmartScreen puede avisar la primera vez: elige **Más información** y luego **Ejecutar de todas formas**.
+
+Para compilarla desde el código:
 
 ```powershell
 .\scripts\fetch-rune.ps1   # una vez: clona Rune en la revisión fijada, en .deps/rune
