@@ -1,6 +1,6 @@
 [package]
 name = "nacar"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -15,6 +15,9 @@ snap = ["rune/devtools"]
 
 [workspace]
 exclude = [".deps"]
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 # Solo las funciones de Rune que Nácar usa: sin video, PDF, corrector, web ni otros sistemas.
