@@ -10,6 +10,7 @@ A clipboard history for Windows that knows what you copied and lets you paste it
 
 - **Knows what you copied.** Colors, links, JSON, JWTs, curl commands, dates and timestamps, lists of numbers and plain text each get their own preview.
 - **Pastes it in another form.** JSON as TypeScript, Zod or Pydantic. A color as RGB, HSL, OKLCH or a CSS variable. A link without trackers or as Markdown. A curl command as `fetch` or `httpx`. Numbers as a sum, an average or a JSON list.
+- **Reads the text in images.** Copy a screenshot and a **Text** form appears next to it, ready to paste; searching the history finds it too. It uses the reader built into Windows, so the image never leaves your PC.
 - **Fast and light.** It opens in about 40 ms. While hidden it draws nothing and uses no CPU.
 - **Private by default.** The history lives in memory unless you ask Nácar to keep it, and whatever is saved is encrypted with your Windows account. API keys and tokens forget themselves after a few minutes, apps you choose are ignored, and content that password managers mark as private is never stored.
 - **Stays out of the way.** Drag it anywhere and it reopens there.
@@ -45,6 +46,7 @@ The first time you open `nacar.exe`, Nácar installs itself for your user, with 
 | `←` `→` | Choose a form |
 | `Enter` | Paste into the previous window |
 | `Ctrl + C` | Copy the form without pasting |
+| `Page Up` `Page Down` | Jump through the list, or scroll the settings |
 | `Tab` | Expand or shrink the panel |
 | `Ctrl + P` | Pin the entry to the top, or unpin it |
 | `Delete` | Remove the entry (with an empty search box) |
@@ -58,11 +60,13 @@ Typing filters the history. An expression such as `12990*1.19` shows its result.
 
 ![The expanded panel](docs/img/en/expanded.png)
 
+![Text read from a screenshot](docs/img/en/image.png)
+
 ![Settings](docs/img/en/settings.png)
 
 ## Privacy
 
-By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. The keyboard hook only reacts to `Win + V` and records nothing.
+By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. Text in images is read on this PC and kept in memory only. The keyboard hook only reacts to `Win + V` and records nothing.
 
 The only network request is the daily update check: it asks GitHub for the public details of the latest release and sends nothing about you or what you copied. It can be turned off with **Tell me about new versions**.
 

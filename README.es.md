@@ -10,6 +10,7 @@ Historial del portapapeles para Windows que sabe qué copiaste y te deja pegarlo
 
 - **Sabe qué copiaste.** Colores, enlaces, JSON, JWT, comandos curl, fechas y marcas de tiempo, listas de números y texto: cada uno tiene su propia vista.
 - **Lo pega en otra forma.** JSON como TypeScript, Zod o Pydantic. Un color como RGB, HSL, OKLCH o variable CSS. Un enlace sin rastreadores o en Markdown. Un curl como `fetch` o `httpx`. Números como suma, promedio o lista JSON.
+- **Lee el texto de las imágenes.** Copia una captura y aparece la forma **Texto**, lista para pegar; el buscador también la encuentra. Usa el lector que trae Windows, así que la imagen no sale de tu PC.
 - **Rápida y liviana.** Abre en unos 40 ms. Oculta no dibuja nada ni usa CPU.
 - **Privada por defecto.** El historial vive en memoria salvo que le pidas guardarlo, y lo que se guarda va cifrado con tu cuenta de Windows. Las claves de API y los tokens se olvidan solos a los pocos minutos, las apps que elijas se ignoran, y lo que un gestor de contraseñas marca como privado no se guarda nunca.
 - **No estorba.** Se arrastra a cualquier lugar y se vuelve a abrir ahí.
@@ -45,6 +46,7 @@ La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin per
 | `←` `→` | Elige en qué forma |
 | `Enter` | Pega en la ventana donde estabas |
 | `Ctrl + C` | Deja la forma copiada, sin pegar |
+| `Re Pág` `Av Pág` | Salta por la lista, o recorre la configuración |
 | `Tab` | Amplía o achica el panel |
 | `Ctrl + P` | Fija la copia arriba, o la suelta |
 | `Supr` | La borra del historial (con el buscador vacío) |
@@ -58,11 +60,13 @@ Escribir filtra. Una cuenta como `12990*1.19` muestra el resultado.
 
 ![El panel ampliado](docs/img/es/expanded.png)
 
+![Texto leído de una captura](docs/img/es/image.png)
+
 ![La configuración](docs/img/es/settings.png)
 
 ## Privacidad
 
-De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
+De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El texto de las imágenes se lee en este PC y queda solo en memoria. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
 
 Lo único que sale a la red es la revisión diaria de versiones: le pide a GitHub la ficha pública del último release y no manda nada tuyo ni de lo que copiaste. Se apaga con **Avisar versiones nuevas**.
 

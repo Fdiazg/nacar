@@ -10,6 +10,7 @@ use rune::{AppHandle, DisplayTarget, Drag, OverlayPlacement, Phase, Pixels, Scre
 use crate::forms::{self, Face, Form, Kind, Reading, as_is};
 use crate::i18n::{Lang, lang, tr};
 use crate::platform::{self, Clip, Content, Delivery, Keep, Point, Settings};
+use crate::ocr;
 use crate::store::{self, Record, Saved, Shelf};
 use crate::update::{self, Release, Update};
 use crate::view;
@@ -25,6 +26,8 @@ pub struct Image {
     png: Arc<[u8]>,
     pub preview: Pixels,
     size: usize,
+    /// Lo que dice la imagen; nada mientras no se lee o si no trae texto.
+    text: Option<String>,
 }
 
 pub struct Item {
@@ -94,7 +97,7 @@ impl Item {
                     ],
                     color: None,
                 };
-                item.image = Some(Image { png: png.into(), preview, size });
+                item.image = Some(Image { png: png.into(), preview, size, text: None });
             }
             Content::Files(f) => {
                 let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
@@ -121,6 +124,14 @@ impl Item {
             }
         }
         Some(item)
+    }
+
+    /// Suma el texto leído de la imagen como la primera forma después de «Tal cual».
+    fn set_image_text(&mut self, text: String) {
+        if let Some(i) = self.image.as_mut().filter(|i| i.text.is_none()) {
+            self.reading.forms.insert(1, Form { name: tr("Texto", "Text"), value: text.clone() });
+            i.text = Some(text);
+        }
     }
 
     fn same_as(&self, other: &Item) -> bool {
@@ -181,7 +192,10 @@ impl Item {
         has(&self.reading.name)
             || has(self.reading.kind.label())
             || has(&self.source)
-            || (self.image.is_none() && has(&self.reading.forms[0].value))
+            || match &self.image {
+                Some(i) => i.text.as_deref().is_some_and(has),
+                None => has(&self.reading.forms[0].value),
+            }
     }
 }
 
@@ -220,6 +234,8 @@ pub struct State {
     pub prefs: Settings,
     /// A la derecha se ve la configuración en vez de la copia elegida.
     pub settings_open: bool,
+    /// Desplazamiento de la configuración, su tope y el alto a la vista, para dibujar la barra.
+    pub settings_scroll: [f32; 3],
     /// Lo que se sabe de una versión nueva.
     pub update: Update,
     /// Versión que el usuario dejó para después: no se vuelve a ofrecer en esta sesión.
@@ -250,6 +266,7 @@ impl Default for State {
             clock: 0.0,
             prefs: Settings::default(),
             settings_open: false,
+            settings_scroll: [0.0; 3],
             update: Update::None,
             update_dismissed: None,
         }
@@ -284,12 +301,17 @@ impl State {
         if let Some(n) = self.items.iter().position(|i| i.same_as(&new)) {
             let old = self.items.remove(n);
             (new.id, new.pinned) = (old.id, old.pinned);
+            if let Some(text) = old.image.and_then(|i| i.text) {
+                new.set_image_text(text);
+            }
         } else {
             new.id = self.next_id;
             self.next_id += 1;
         }
+        let id = new.id;
         self.insert(new);
         self.prune();
+        self.read_images(|i| i.id == id);
         let form = self.form;
         self.filter();
         // Con la ventana abierta, lo que se estaba mirando sigue elegido.
@@ -301,6 +323,38 @@ impl State {
             self.forget_later(u64::from(m) * 60);
         }
         self.persist_history();
+    }
+
+    /// Lee en otro hilo el texto de las imágenes elegidas que aún no lo tienen, de a una.
+    fn read_images(&self, chosen: impl Fn(&Item) -> bool) {
+        let Some(handle) = self.handle.clone() else { return };
+        let pending: Vec<(u64, Arc<[u8]>)> = self
+            .items
+            .iter()
+            .filter(|i| chosen(i))
+            .filter_map(|i| i.image.as_ref().filter(|v| v.text.is_none()).map(|v| (i.id, v.png.clone())))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("ocr".into()).spawn(move || {
+            for (id, png) in pending {
+                if let Some(text) = ocr::read(&png) {
+                    handle.update(move |s, _| s.image_was_read(id, text));
+                }
+            }
+        });
+    }
+
+    /// Llegó el texto de una imagen. Si se la está mirando, sigue elegida la misma forma.
+    fn image_was_read(&mut self, id: u64, text: String) {
+        let looking = self.selected_item().is_some_and(|i| i.id == id);
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else { return };
+        let before = item.reading.forms.len();
+        item.set_image_text(text);
+        if looking && self.form >= 1 && item.reading.forms.len() > before {
+            self.form += 1;
+        }
     }
 
     /// Despierta pasados esos segundos para olvidar lo que ya caducó.
@@ -477,6 +531,7 @@ impl State {
         }
         self.filter();
         self.forget_expired();
+        self.read_images(|_| true);
     }
 
     /// Guarda las copias fijas, en su orden.
@@ -494,11 +549,6 @@ impl State {
         store::save(Shelf::History, records);
     }
 
-    /// El panel grande: ampliado a mano o mostrando la configuración.
-    pub fn large(&self) -> bool {
-        self.expanded || self.settings_open
-    }
-
     // ------------------------------------------------------------ configuración
 
     /// Abre la ventana, si hace falta, con la configuración a la derecha.
@@ -507,12 +557,11 @@ impl State {
             self.open();
         }
         self.settings_open = true;
-        self.reposition();
+        self.settings_scroll = [0.0; 3];
     }
 
     pub fn close_settings(&mut self) {
         self.settings_open = false;
-        self.reposition();
     }
 
     /// Escribe la configuración en disco sin pisar la posición, que se guarda aparte.
@@ -659,16 +708,13 @@ impl State {
     /// Cambia de tamaño. Si el panel grande no cabe donde está, se corre lo justo; al achicarlo
     /// vuelve a su lugar.
     pub fn toggle_expanded(&mut self) {
-        if self.settings_open {
-            return self.close_settings();
-        }
         self.expanded = !self.expanded;
         self.reposition();
     }
 
     fn reposition(&self) {
         if let (Some(handle), Some(p)) = (&self.handle, self.position) {
-            handle.set_position(platform::fit_on_screen(p, view::WINDOW, view::panel(self.large())));
+            handle.set_position(platform::fit_on_screen(p, view::WINDOW, view::panel(self.expanded)));
         }
     }
 
@@ -693,7 +739,7 @@ impl State {
             }
             Phase::Up => {
                 if self.grab.take().is_some_and(|(_, _, moved)| moved) {
-                    self.position = self.position.map(|p| platform::fit_on_screen(p, view::WINDOW, view::panel(self.large())));
+                    self.position = self.position.map(|p| platform::fit_on_screen(p, view::WINDOW, view::panel(self.expanded)));
                     self.reposition();
                     let position = self.position;
                     platform::update_settings(|s| s.position = position);
@@ -812,6 +858,22 @@ impl State {
         }
         (self.selected, self.is_open, self.opening) = (1, true, 1);
     }
+
+    /// Los ejemplos más una captura de pantalla ya leída, mostrando su texto.
+    pub fn sample_image(&mut self) {
+        self.sample();
+        let Some(i) = std::fs::read("docs/img/sample-error.png").ok().and_then(|b| image::load_from_memory(&b).ok()) else {
+            return;
+        };
+        let i = i.into_rgba8();
+        let content = Content::Image { width: i.width(), height: i.height(), rgba: i.into_raw() };
+        let Some(mut item) = Item::from_clip(Clip { content, source: tr("Recortes", "Snipping Tool").into() }) else { return };
+        if let Some(text) = item.image.as_ref().and_then(|v| ocr::read(&v.png)) {
+            item.set_image_text(text);
+        }
+        self.save(item);
+        (self.selected, self.form) = (0, 1);
+    }
 }
 
 #[cfg(test)]
@@ -842,6 +904,35 @@ mod tests {
             assert_eq!(back.reading.name, item.reading.name);
             assert_eq!(back.html, item.html);
         }
+    }
+
+    #[test]
+    fn text_read_from_an_image_can_be_searched_and_pasted() {
+        let mut s = State::default();
+        let shot = || {
+            let content = Content::Image { width: 3, height: 2, rgba: [228, 87, 46, 255].repeat(6) };
+            Item::from_clip(Clip { content, source: "Recortes".into() }).unwrap()
+        };
+        s.save(shot());
+        let id = s.items[0].id;
+        // Se está mirando el Data URI cuando llega el texto: sigue elegido.
+        s.form = 1;
+        s.image_was_read(id, "Pedido A-1042\nPagado".into());
+        assert_eq!(s.items[0].reading.forms[s.form].name, "Data URI");
+        assert!(matches!(s.items[0].delivery(0), Delivery::Image(_)));
+        assert!(matches!(s.items[0].delivery(1), Delivery::Text { text, .. } if text == "Pedido A-1042\nPagado"));
+
+        // Copiar otra vez la misma imagen no pierde ni repite el texto.
+        s.save(shot());
+        assert_eq!(s.items.len(), 1);
+        assert_eq!(s.items[0].reading.forms.iter().filter(|f| f.name == "Texto").count(), 1);
+
+        s.search = TextEdit::new("a-1042");
+        s.filter();
+        assert_eq!(s.rows().count(), 1);
+        s.search = TextEdit::new("a-9999");
+        s.filter();
+        assert_eq!(s.rows().count(), 0);
     }
 
     #[test]

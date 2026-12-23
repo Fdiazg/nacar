@@ -8,7 +8,7 @@ try {
     foreach ($lang in "en", "es") {
         $env:NACAR_LANG = $lang
         New-Item -ItemType Directory -Force -Path "docs/img/$lang" | Out-Null
-        foreach ($scene in "link", "types", "expanded", "settings") {
+        foreach ($scene in "link", "types", "expanded", "image", "settings") {
             & .\target\debug\nacar.exe --snap "docs/img/$lang/$scene.png" --scene $scene --scale 1.5 --at 1.5
         }
     }

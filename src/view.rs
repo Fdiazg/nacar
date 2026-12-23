@@ -1,7 +1,7 @@
 //! La Vitrina: a la izquierda lo copiado, a la derecha la pieza elegida sobre nácar.
 
 use rune::{
-    Align, Color, Cursor, Cx, Drag, El, Key, KeyEvent, ScrollSpec, Span, SurfaceFit, TextStyle, Tx, col, effect, el, icon,
+    Align, Color, Cursor, Cx, Drag, El, Key, KeyEvent, Phase, ScrollSpec, Span, SurfaceFit, TextStyle, Tx, col, effect, el, icon,
     row, text, text_input,
 };
 
@@ -39,8 +39,8 @@ pub fn panel(expanded: bool) -> (f32, f32) {
 }
 
 pub fn view(s: &State, _: &mut Cx<State>) -> El {
-    let (w, h) = panel(s.large());
-    let list_width = if s.large() { 290.0 } else { 226.0 };
+    let (w, h) = panel(s.expanded);
+    let list_width = if s.expanded { 290.0 } else { 226.0 };
     let target = s.selected as f32 * 0.17 + s.form as f32 * 0.07;
 
     let panel = el()
@@ -156,6 +156,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match ev.key {
         Key::Down => s.move_selection(1),
         Key::Up => s.move_selection(-1),
+        Key::PageDown if s.settings_open => tx.scroll_page("settings", 1),
+        Key::PageUp if s.settings_open => tx.scroll_page("settings", -1),
         Key::PageDown => s.move_selection(6),
         Key::PageUp => s.move_selection(-6),
         Key::Right => s.cycle_form(1),
@@ -492,6 +494,10 @@ fn settings_pane(s: &State) -> El {
     let header = row()
         .key("settings-header")
         .w_full()
+        .pl(20.0)
+        .pr(14.0)
+        .pt(12.0)
+        .pb(8.0)
         .center_y()
         .gap(8.0)
         .child(text(tr("Configuración", "Settings")).font(TextStyle::new(17.0, 620.0).lh(22.0)).color(ink(1.0)).grow(1.0))
@@ -546,18 +552,16 @@ fn settings_pane(s: &State) -> El {
         .key("settings")
         .w_full()
         .h_full()
-        .radius(13.0)
-        .clip_rounded(13.0)
-        .fill(c("#050f11").alpha(0.84))
         .scroll(ScrollSpec::default())
         .scroll_edge_fade(20.0)
+        .on_scroll_offset_state(|s: &mut State, at, _| s.settings_scroll = [at.offset[1], at.max[1], at.viewport[1]])
         .child(
             col()
                 .w_full()
                 .px(20.0)
-                .py(16.0)
+                .pt(6.0)
+                .pb(18.0)
                 .gap(16.0)
-                .child(header)
                 .child(setting(
                     "win-v",
                     tr("Abrir con Win + V", "Open with Win + V"),
@@ -623,7 +627,39 @@ fn settings_pane(s: &State) -> El {
                         .child(apps),
                 ),
         );
-    col().key("right").grow(1.0).min_w(0.0).h_full().padding(14.0).child(body)
+    // El encabezado queda quieto; solo se desplazan los ajustes, con su barra a la derecha.
+    let piece = col()
+        .key("settings-piece")
+        .w_full()
+        .h_full()
+        .radius(13.0)
+        .clip_rounded(13.0)
+        .fill(c("#050f11").alpha(0.84))
+        .child(header)
+        .child(el().key("settings-area").w_full().grow(1.0).min_h(0.0).child(body).child(scroll_bar(s)));
+    col().key("right").grow(1.0).min_w(0.0).h_full().padding(14.0).child(piece)
+}
+
+/// Barra de la configuración: siempre a la vista cuando hay más abajo, y se puede arrastrar.
+fn scroll_bar(s: &State) -> El {
+    let [offset, max, height] = s.settings_scroll;
+    if max < 1.0 {
+        return el();
+    }
+    let track = height - 8.0;
+    let thumb = (track * height / (height + max)).max(28.0);
+    let travel = track - thumb;
+    el().key("settings-bar")
+        .pin(None, Some(4.0 + (offset / max).clamp(0.0, 1.0) * travel), Some(2.0), None)
+        .size(10.0, thumb)
+        .cursor(Cursor::Default)
+        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
+            if d.phase == Phase::Down {
+                d.data = s.settings_scroll[0];
+            }
+            tx.scroll_to_instant("settings", 0.0, (d.data + d.dy * max / travel).clamp(0.0, max));
+        })
+        .child(el().pin(None, Some(0.0), Some(2.0), Some(0.0)).w(4.0).radius(2.0).fill(Color::WHITE.alpha(0.3)).inert())
 }
 
 /// Un ajuste: nombre y explicación a la izquierda, su control a la derecha.
@@ -707,7 +743,7 @@ fn face_view(s: &State, i: &Item) -> El {
         };
     }
     if value.contains('\n') || value.len() > 110 {
-        code_block(value, i.reading.kind != Kind::Text)
+        code_block(value, !matches!(i.reading.kind, Kind::Text | Kind::Image))
     } else {
         over_nacre(phrase(s, value, "", Color::WHITE))
     }

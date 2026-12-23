@@ -51,7 +51,7 @@ fn file(shelf: Shelf) -> Option<PathBuf> {
         Shelf::Pinned => "pinned.bin",
         Shelf::History => "history.bin",
     };
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar").join(name))
+    Some(crate::platform::data_dir()?.join(name))
 }
 
 /// Las copias guardadas, o ninguna si no hay archivo o no se puede leer.

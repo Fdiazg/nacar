@@ -7,6 +7,7 @@ mod history;
 mod i18n;
 mod install;
 mod material;
+mod ocr;
 mod pearl;
 mod platform;
 mod store;
@@ -43,6 +44,9 @@ fn tick(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 fn main() {
     // Con `--snap`, `--script` y parientes Rune corre sin ventana: no se toca el sistema.
     let headless = std::env::args().any(|a| matches!(a.as_str(), "--snap" | "--tree" | "--script" | "--help"));
+    if headless {
+        platform::without_user_data();
+    }
     // Abierta desde fuera de su carpeta, se instala y sigue desde allá; también desinstala.
     if !headless && install::handle_startup() {
         return;
@@ -84,6 +88,7 @@ fn main() {
                 s.sample();
                 s.settings_open = true;
             }),
+            ("image", State::sample_image),
             ("update", |s| {
                 s.sample();
                 s.update = update::Update::Available(update::Release {

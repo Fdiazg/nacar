@@ -668,8 +668,24 @@ impl Settings {
     }
 }
 
+/// Los tests y las corridas sin ventana (capturas, guiones) pasan por el mismo código que la app,
+/// pero nunca leen ni escriben los datos del usuario.
+static NO_DATA: AtomicBool = AtomicBool::new(cfg!(test));
+
+pub fn without_user_data() {
+    NO_DATA.store(true, Ordering::Relaxed);
+}
+
+/// Carpeta de los ajustes y las copias guardadas; nada si esta corrida no debe tocarla.
+pub fn data_dir() -> Option<PathBuf> {
+    if NO_DATA.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar"))
+}
+
 fn settings_file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar").join("settings.txt"))
+    Some(data_dir()?.join("settings.txt"))
 }
 
 pub fn load_settings() -> Settings {
