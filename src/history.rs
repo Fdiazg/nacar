@@ -11,8 +11,9 @@ use crate::forms::{self, Face, Form, Kind, Reading, as_is};
 use crate::i18n::{Lang, lang, tr};
 use crate::platform::{self, Clip, Content, Delivery, Keep, Point, Settings};
 use crate::ocr;
+use crate::queue;
 use crate::store::{self, Record, Saved, Shelf};
-use crate::update::{self, Release, Update};
+use crate::update::{self, Release, Search, Update};
 use crate::view;
 
 /// Copias que se recuerdan, sin contar las fijas.
@@ -224,6 +225,8 @@ pub struct State {
     pub opening: u32,
     pub handle: Option<AppHandle<State>>,
     next_id: u64,
+    /// Copias marcadas para pegarse una tras otra, en orden: número de copia y forma.
+    pub queue: Vec<(u64, usize)>,
     /// La fila bajo el puntero, que muestra sus botones.
     pub hovered: Option<u64>,
     /// El botón de vaciar ya se apretó una vez.
@@ -238,6 +241,8 @@ pub struct State {
     pub settings_scroll: [f32; 3],
     /// Lo que se sabe de una versión nueva.
     pub update: Update,
+    /// En qué va la búsqueda de actualización pedida a mano.
+    pub update_search: Search,
     /// Versión que el usuario dejó para después: no se vuelve a ofrecer en esta sesión.
     update_dismissed: Option<String>,
 }
@@ -261,6 +266,7 @@ impl Default for State {
             opening: 0,
             handle: None,
             next_id: 1,
+            queue: Vec::new(),
             hovered: None,
             confirm_clear: false,
             clock: 0.0,
@@ -268,6 +274,7 @@ impl Default for State {
             settings_open: false,
             settings_scroll: [0.0; 3],
             update: Update::None,
+            update_search: Search::Idle,
             update_dismissed: None,
         }
     }
@@ -352,8 +359,11 @@ impl State {
         let Some(item) = self.items.iter_mut().find(|i| i.id == id) else { return };
         let before = item.reading.forms.len();
         item.set_image_text(text);
-        if looking && self.form >= 1 && item.reading.forms.len() > before {
-            self.form += 1;
+        if item.reading.forms.len() > before {
+            if looking && self.form >= 1 {
+                self.form += 1;
+            }
+            self.queue.iter_mut().filter(|q| q.0 == id && q.1 >= 1).for_each(|q| q.1 += 1);
         }
     }
 
@@ -373,8 +383,12 @@ impl State {
         let oldest = self.prefs.keep.max_age();
         let before = self.items.len();
         self.items.retain(|i| {
-            i.pinned
-                || !((i.secret && secrets.is_some_and(|t| i.age() >= t)) || oldest.is_some_and(|t| i.age() >= t))
+            let stays = i.pinned
+                || !((i.secret && secrets.is_some_and(|t| i.age() >= t)) || oldest.is_some_and(|t| i.age() >= t));
+            if !stays {
+                queue::forget(i.id);
+            }
+            stays
         });
         if self.items.len() != before {
             let selected = self.selected;
@@ -418,6 +432,32 @@ impl State {
             date: Utc::now(),
         });
         (self.selected, self.form) = (0, 0);
+        // Toda copia que sale del historial pasa por aquí: también sale de la cola.
+        self.queue.retain(|q| self.items.iter().any(|i| i.id == q.0));
+    }
+
+    /// Marca lo elegido, en la forma que se está viendo, para pegarlo en orden; o lo desmarca.
+    pub fn toggle_queued(&mut self) {
+        // Una cuenta no está en el historial: no tiene qué recordar.
+        let Some(id) = self.selected_index().map(|n| self.items[n].id) else { return };
+        if self.queue_place(id).is_some() {
+            self.queue.retain(|q| q.0 != id);
+        } else {
+            self.queue.push((id, self.form));
+        }
+    }
+
+    /// Lugar de esa copia en la cola, desde 1.
+    pub fn queue_place(&self, id: u64) -> Option<usize> {
+        self.queue.iter().position(|q| q.0 == id).map(|n| n + 1)
+    }
+
+    /// Lo que se pegará, en orden.
+    fn queued(&self) -> Vec<queue::Queued> {
+        self.queue
+            .iter()
+            .filter_map(|&(id, form)| self.items.iter().find(|i| i.id == id).map(|i| (id, i.delivery(form))))
+            .collect()
     }
 
     pub fn move_selection(&mut self, d: isize) {
@@ -465,6 +505,7 @@ impl State {
 
     /// Vacía lo que no está fijo.
     pub fn clear(&mut self) {
+        queue::stop();
         self.items.retain(|i| i.pinned);
         self.confirm_clear = false;
         self.filter();
@@ -558,6 +599,10 @@ impl State {
         }
         self.settings_open = true;
         self.settings_scroll = [0.0; 3];
+        // El resultado de una búsqueda anterior ya puede estar viejo.
+        if self.update_search != Search::Running {
+            self.update_search = Search::Idle;
+        }
     }
 
     pub fn close_settings(&mut self) {
@@ -633,6 +678,29 @@ impl State {
         self.update = Update::Available(r);
     }
 
+    /// Busca una versión nueva ahora, aunque el aviso diario esté apagado.
+    pub fn search_update(&mut self) {
+        if self.update_search == Search::Running {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else { return };
+        self.update_search = Search::Running;
+        update::check_now(handle);
+    }
+
+    pub fn search_finished(&mut self, found: Result<Release, &'static str>) {
+        self.update_search = match found {
+            Err(_) => Search::Failed,
+            Ok(r) if update::is_newer(&r.version, &update::current()) => {
+                // La pidió a mano: vale aunque antes la haya dejado para después.
+                self.update_dismissed = None;
+                self.offer_update(r);
+                Search::Idle
+            }
+            Ok(_) => Search::UpToDate,
+        };
+    }
+
     pub fn start_update(&mut self) {
         let (Update::Available(r) | Update::Failed(r)) = self.update.clone() else { return };
         let Some(handle) = self.handle.clone() else { return };
@@ -685,6 +753,8 @@ impl State {
         if self.is_open {
             return self.close();
         }
+        queue::stop();
+        self.queue.clear();
         platform::remember_target();
         (self.is_open, self.focused) = (true, false);
         self.opening = self.opening.wrapping_add(1);
@@ -791,15 +861,22 @@ impl State {
         platform::deliver(delivery, paste);
     }
 
+    /// Pega lo elegido o, si hay cola, parte con ella. La cola no reordena el historial: así el
+    /// correo y la clave siguen en su lugar para la próxima vez.
     pub fn paste(&mut self) {
-        self.deliver(true);
+        let queued = self.queued();
+        if queued.is_empty() {
+            return self.deliver(true);
+        }
+        self.close();
+        queue::start(queued);
     }
 
     /// Ctrl + 1…9: pega esa fila de la lista sin tener que elegirla antes.
     pub fn paste_nth(&mut self, n: usize) {
         if n < self.rows().count() {
             self.select(n);
-            self.paste();
+            self.deliver(true);
         }
     }
 
@@ -886,6 +963,64 @@ mod tests {
     }
     fn names(s: &State) -> Vec<&str> {
         s.rows().map(|i| i.reading.name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_queue_keeps_the_marked_order_and_forms_and_drops_deleted_copies() {
+        let mut s = State::default();
+        for t in ["ana@tienda.example", "https://www.tienda.example/a?utm_source=x", "Clave123"] {
+            copy_text(&mut s, t);
+        }
+        let texts = |s: &State| -> Vec<String> {
+            s.queued()
+                .into_iter()
+                .map(|(_, d)| match d {
+                    Delivery::Text { text, .. } => text,
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
+        s.select(2);
+        s.toggle_queued();
+        s.select(1);
+        s.cycle_form(1);
+        let clean = s.selected_item().unwrap().reading.forms[1].value.clone();
+        s.toggle_queued();
+        // Buscar otra cosa no pierde lo marcado.
+        s.search = TextEdit::new("clave");
+        s.filter();
+        s.toggle_queued();
+        assert_eq!(texts(&s), ["ana@tienda.example", &clean, "Clave123"]);
+        s.delete();
+        assert_eq!(texts(&s), ["ana@tienda.example", &clean]);
+        // Marcar de nuevo desmarca, y las demás se corren.
+        s.search.clear();
+        s.filter();
+        s.select(1);
+        s.toggle_queued();
+        assert_eq!(texts(&s), [clean]);
+    }
+
+    #[test]
+    fn searching_by_hand_offers_a_dismissed_version_again_and_tells_failure_from_up_to_date() {
+        let release = |v: &str| Release { version: v.into(), url: String::new(), size: 1, sha256: None };
+        let mut s = State::default();
+        s.offer_update(release("99.0.0"));
+        s.dismiss_update();
+        s.offer_update(release("99.0.0"));
+        assert_eq!(s.update, Update::None);
+
+        s.search_finished(Err("send"));
+        assert_eq!((s.update_search, &s.update), (Search::Failed, &Update::None));
+        s.search_finished(Ok(release(&update::current())));
+        assert_eq!((s.update_search, &s.update), (Search::UpToDate, &Update::None));
+        s.search_finished(Ok(release("99.0.0")));
+        assert_eq!((s.update_search, &s.update), (Search::Idle, &Update::Available(release("99.0.0"))));
+
+        // Una descarga en curso no se pierde si la búsqueda termina después.
+        s.update = Update::Downloading(release("99.0.0"), 40);
+        s.search_finished(Ok(release("99.0.0")));
+        assert_eq!(s.update, Update::Downloading(release("99.0.0"), 40));
     }
 
     #[test]

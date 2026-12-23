@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- Paste queue: mark several entries in order with `Ctrl + Enter`, `Ctrl + click` or the **Queue** button. `Enter` pastes the first one and each `Ctrl + V` pastes the next.
+- **Check for updates** button in the settings, also in the tray menu, to look for a new version right away and install it from there.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

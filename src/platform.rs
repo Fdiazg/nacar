@@ -108,6 +108,10 @@ unsafe extern "system" fn on_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 n = other;
             }
             static LAST: AtomicU32 = AtomicU32::new(0);
+            if n != OWN_SEQUENCE.load(Ordering::SeqCst) {
+                // Se copió otra cosa: el próximo Ctrl + V es para ella, no para la cola.
+                crate::queue::stop();
+            }
             if n != OWN_SEQUENCE.load(Ordering::SeqCst) && LAST.swap(n, Ordering::SeqCst) != n && !is_private() {
                 let source = owner_name();
                 if let (Some(content), Some(notify)) = (read_clipboard(), CALLBACK.get()) {
@@ -307,8 +311,6 @@ fn write_clipboard(e: &Delivery) -> Result<(), arboard::Error> {
     Ok(())
 }
 
-/// Deja `e` en el portapapeles y, si `paste`, lo pega en la ventana recordada. Si esa ventana no
-/// vuelve al frente no se teclea nada: la copia queda lista para pegarla a mano.
 /// Otros programas que vigilan el portapapeles lo abren entre 12 y 50 ms después de cada copia, y
 /// si el destino intenta leerlo en ese momento no pega nada. Se espera a que pase esa ráfaga y a
 /// que lleve un rato libre, con un tope.
@@ -326,44 +328,95 @@ fn wait_for_calm(written: Instant) {
     }
 }
 
+/// Deja `e` en el portapapeles y, si `paste`, lo pega en la ventana recordada. Si esa ventana no
+/// vuelve al frente no se teclea nada: la copia queda lista para pegarla a mano.
 pub fn deliver(e: Delivery, paste: bool) {
+    if is_isolated() {
+        return;
+    }
     let _ = thread::Builder::new().name("paste".into()).spawn(move || {
-        if retry(|| write_clipboard(&e)).is_err() || !paste {
-            return;
-        }
-        let written = Instant::now();
-        let target = TARGET.load(Ordering::SeqCst) as HWND;
-        // SAFETY: un HWND viejo es válido como argumento; Windows responde que no existe.
-        unsafe {
-            if target.is_null() || IsWindow(target) == 0 {
-                return;
-            }
-            let deadline = Instant::now() + Duration::from_millis(400);
-            SetForegroundWindow(target);
-            while GetForegroundWindow() != target {
-                if Instant::now() > deadline {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(4));
-                SetForegroundWindow(target);
-            }
-            wait_for_calm(written);
-            // Esperando, el usuario pudo irse a otra ventana: ahí no se pega nada.
-            if GetForegroundWindow() != target {
-                return;
-            }
-            // Una tecla que siga apretada convertiría Ctrl + V en otro atajo.
-            let mut keys: Vec<INPUT> =
-                [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_LCONTROL, VK_RCONTROL]
-                    .into_iter()
-                    .filter(|k| GetAsyncKeyState(i32::from(*k)) < 0)
-                    .map(|k| key_input(k, true))
-                    .collect();
-            let v = u16::from(b'V');
-            keys.extend([key_input(VK_CONTROL, false), key_input(v, false), key_input(v, true), key_input(VK_CONTROL, true)]);
-            SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32);
+        if paste {
+            paste_in_target(&e);
+        } else {
+            let _ = retry(|| write_clipboard(&e));
         }
     });
+}
+
+/// Deja `e` en el portapapeles y la pega en la ventana recordada. Falso si no llegó a pegarse.
+pub fn paste_in_target(e: &Delivery) -> bool {
+    if retry(|| write_clipboard(e)).is_err() {
+        return false;
+    }
+    let written = Instant::now();
+    let target = TARGET.load(Ordering::SeqCst) as HWND;
+    // SAFETY: un HWND viejo es válido como argumento; Windows responde que no existe.
+    unsafe {
+        if target.is_null() || IsWindow(target) == 0 {
+            return false;
+        }
+        let deadline = Instant::now() + Duration::from_millis(400);
+        SetForegroundWindow(target);
+        while GetForegroundWindow() != target {
+            if Instant::now() > deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(4));
+            SetForegroundWindow(target);
+        }
+        wait_for_calm(written);
+        // Esperando, el usuario pudo irse a otra ventana: ahí no se pega nada.
+        GetForegroundWindow() == target && press_paste(false)
+    }
+}
+
+/// Lo mismo, en la ventana que esté al frente. Es la respuesta a un Ctrl + V del usuario.
+pub fn paste_in_front(e: &Delivery) -> bool {
+    // SAFETY: consultas sin punteros.
+    unsafe {
+        let target = GetForegroundWindow();
+        if target.is_null() || retry(|| write_clipboard(e)).is_err() {
+            return false;
+        }
+        wait_for_calm(Instant::now());
+        GetForegroundWindow() == target && press_paste(true)
+    }
+}
+
+/// Escribe Ctrl + V. Una tecla que siga apretada lo convertiría en otro atajo, así que antes se
+/// sueltan todas; con `keep_ctrl`, un Ctrl apretado se aprovecha: soltarlo haría que la V
+/// siguiente de quien lo mantiene abajo se escribiera como letra.
+fn press_paste(keep_ctrl: bool) -> bool {
+    let v = u16::from(b'V');
+    if keep_ctrl && only_ctrl_held() {
+        return send_keys(&[(v, false), (v, true)]);
+    }
+    let mut keys: Vec<(u16, bool)> =
+        [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_LCONTROL, VK_RCONTROL]
+            .into_iter()
+            .filter(|k| is_held(*k))
+            .map(|k| (k, true))
+            .collect();
+    keys.extend([(VK_CONTROL, false), (v, false), (v, true), (VK_CONTROL, true)]);
+    send_keys(&keys)
+}
+
+fn is_held(vk: u16) -> bool {
+    // SAFETY: consulta sin punteros.
+    unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+}
+
+/// Ctrl abajo, sin Alt ni Win. Mayús se acepta: las terminales pegan con Ctrl + Mayús + V.
+pub fn only_ctrl_held() -> bool {
+    is_held(VK_CONTROL) && ![VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(is_held)
+}
+
+/// ¿Está al frente una ventana de Nácar?
+pub fn own_window_in_front() -> bool {
+    let mut pid = 0;
+    // SAFETY: escribe en una variable propia.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid == std::process::id()
 }
 
 fn key_input(vk: u16, release: bool) -> INPUT {
@@ -389,20 +442,21 @@ pub fn on_win_v(f: impl Fn() + Send + Sync + 'static) {
 pub fn capture_win_v(on: bool) {
     let mut current = HOOK.lock().unwrap_or_else(|e| e.into_inner());
     if !on {
-        if let Some(thread_id) = current.take() {
-            // SAFETY: mensaje sin punteros a un hilo propio.
-            unsafe { PostThreadMessageW(thread_id, WM_QUIT, 0, 0) };
-        }
-        return;
+        return unhook_keyboard(current.take());
     }
     if current.is_some() {
         return;
     }
+    *current = hook_keyboard("win-v", on_key);
+}
+
+/// Instala un gancho de teclado en su propio hilo. Devuelve ese hilo, para `unhook_keyboard`.
+pub fn hook_keyboard(name: &str, f: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT) -> Option<u32> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = thread::Builder::new().name("win-v".into()).spawn(move || {
+    let _ = thread::Builder::new().name(name.into()).spawn(move || {
         // SAFETY: el gancho se instala, se atiende y se retira en este hilo.
         unsafe {
-            let g = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), GetModuleHandleW(null()), 0);
+            let g = SetWindowsHookExW(WH_KEYBOARD_LL, Some(f), GetModuleHandleW(null()), 0);
             let _ = tx.send((!g.is_null()).then(|| GetCurrentThreadId()));
             if g.is_null() {
                 return;
@@ -412,10 +466,27 @@ pub fn capture_win_v(on: bool) {
             UnhookWindowsHookEx(g);
         }
     });
-    *current = rx.recv().ok().flatten();
+    rx.recv().ok().flatten()
 }
 
-/// Marca las teclas que escribe el propio gancho, para dejarlas pasar.
+pub fn unhook_keyboard(thread_id: Option<u32>) {
+    if let Some(id) = thread_id {
+        // SAFETY: mensaje sin punteros a un hilo propio.
+        unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
+    }
+}
+
+/// La escribió Nácar, no el usuario.
+pub fn is_own_key(key: &KBDLLHOOKSTRUCT) -> bool {
+    key.dwExtraInfo == MARK
+}
+
+/// El mensaje de un gancho de teclado avisa que la tecla subió.
+pub fn is_release(message: WPARAM) -> bool {
+    matches!(message as u32, WM_KEYUP | WM_SYSKEYUP)
+}
+
+/// Marca las teclas que escribe Nácar, para que sus ganchos las dejen pasar.
 const MARK: usize = 0x4E41_4341;
 
 unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -669,16 +740,20 @@ impl Settings {
 }
 
 /// Los tests y las corridas sin ventana (capturas, guiones) pasan por el mismo código que la app,
-/// pero nunca leen ni escriben los datos del usuario.
+/// pero nunca tocan los datos del usuario, su portapapeles ni su teclado.
 static NO_DATA: AtomicBool = AtomicBool::new(cfg!(test));
 
 pub fn without_user_data() {
     NO_DATA.store(true, Ordering::Relaxed);
 }
 
+pub fn is_isolated() -> bool {
+    NO_DATA.load(Ordering::Relaxed)
+}
+
 /// Carpeta de los ajustes y las copias guardadas; nada si esta corrida no debe tocarla.
 pub fn data_dir() -> Option<PathBuf> {
-    if NO_DATA.load(Ordering::Relaxed) {
+    if is_isolated() {
         return None;
     }
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Nacar"))

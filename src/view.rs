@@ -10,7 +10,7 @@ use crate::history::{Item, State};
 use crate::i18n::tr;
 use crate::material::SLOT;
 use crate::platform::{Keep, SECRET_MINUTES};
-use crate::update::Update;
+use crate::update::{Search, Update};
 
 pub const SANS: &str = "Instrument Sans";
 pub const MONO: &str = "Red Hat Mono";
@@ -162,8 +162,10 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::PageUp => s.move_selection(-6),
         Key::Right => s.cycle_form(1),
         Key::Left => s.cycle_form(-1),
+        Key::Enter if ev.mods.cmd => s.toggle_queued(),
         Key::Enter => s.paste(),
         Key::Escape if s.settings_open => s.close_settings(),
+        Key::Escape if !s.queue.is_empty() => s.queue.clear(),
         Key::Escape => s.close(),
         Key::Command(',') if s.settings_open => s.close_settings(),
         Key::Command(',') => s.open_settings(),
@@ -234,9 +236,21 @@ fn item_row(s: &State, i: &Item, n: usize) -> El {
         .radius(11.0)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.instant();
-            if s.selected == n { s.paste() } else { s.select(n) }
+            if tx.mods().cmd {
+                if s.selected != n {
+                    s.select(n);
+                }
+                s.toggle_queued();
+            } else if s.selected == n {
+                s.paste();
+            } else {
+                s.select(n);
+            }
         })
-        .child(glyph(i, n == s.selected))
+        .child(match s.queue_place(id) {
+            Some(place) => queue_number(place, 28.0),
+            None => glyph(i, n == s.selected),
+        })
         .child(
             col()
                 .grow(1.0)
@@ -299,9 +313,77 @@ fn shortcut_cap(n: usize) -> El {
         .child(text((n + 1).to_string()).font(DETAIL.lh(15.0)).color(ink(0.45)))
 }
 
+/// El lugar en la cola ocupa el del dibujo de la copia: se ve de un vistazo y no corre nada.
+fn queue_number(place: usize, side: f32) -> El {
+    el().size(side, side)
+        .radius(side * 0.3)
+        .center()
+        .fill(c("#a4f0c4"))
+        .child(text(place.to_string()).font(TextStyle::new(side * 0.47, 700.0)).color(c("#06211f")))
+}
+
+/// Botón de las tarjetas al pie de la lista.
+fn card_button(key: &str, label: &str, primary: bool) -> El {
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .h(26.0)
+        .px(11.0)
+        .center_y()
+        .radius(13.0)
+        .fill(if primary { c("#a4f0c4") } else { Color::TRANSPARENT })
+        .hover_fill(if primary { c("#c2f7d8") } else { Color::WHITE.alpha(0.12) })
+        .child(text(label.to_owned()).font(TextStyle::new(12.0, 600.0)).color(if primary { c("#06211f") } else { ink(0.8) }))
+}
+
+/// Con copias marcadas, dice cómo se pegan. Toma el lugar del botón de vaciar, así la lista
+/// conserva su alto para seguir marcando.
+fn queue_bar(s: &State) -> El {
+    let label = format!("{} {}", tr("Pegar", "Paste"), s.queue.len());
+    row()
+        .key("queue-row")
+        .w_full()
+        .pl(16.0)
+        .pr(10.0)
+        .pt(4.0)
+        .pb(12.0)
+        .gap(8.0)
+        .center_y()
+        .child(card_button("queue-paste", &label, true).on_press(|s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            s.paste();
+        }))
+        .child(
+            text(tr("luego Ctrl + V", "then Ctrl + V"))
+                .font(DETAIL)
+                .color(c("#a9bdbb"))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            el().key("queue-clear")
+                .role("button")
+                .label(tr("Vaciar la cola", "Empty the queue"))
+                .size(26.0, 26.0)
+                .radius(7.0)
+                .center()
+                .hover_fill(Color::WHITE.alpha(0.14))
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    tx.instant();
+                    s.queue.clear();
+                })
+                .child(icon(&icons::CLOSE, 12.0).color(c("#b9d5cf"))),
+        )
+}
+
 /// Vacía lo que no está fijo; el primer clic solo pide confirmación. Queda al fondo de la
 /// columna, fuera del scroll: las filas se desvanecen al pasar sobre él.
 fn clear_button(s: &State) -> El {
+    if !s.queue.is_empty() {
+        return queue_bar(s);
+    }
     if !s.has_unpinned() || !s.search.text.is_empty() {
         return el();
     }
@@ -348,19 +430,6 @@ fn update_card(s: &State) -> El {
             None,
         ),
     };
-    let button = |key: &str, label: &'static str, primary: bool| {
-        row()
-            .key(key.to_owned())
-            .role("button")
-            .label(label)
-            .h(26.0)
-            .px(11.0)
-            .center_y()
-            .radius(13.0)
-            .fill(if primary { c("#a4f0c4") } else { Color::TRANSPARENT })
-            .hover_fill(if primary { c("#c2f7d8") } else { Color::WHITE.alpha(0.12) })
-            .child(text(label).font(TextStyle::new(12.0, 600.0)).color(if primary { c("#06211f") } else { ink(0.8) }))
-    };
     let mut card = col()
         .key("update")
         .role("status")
@@ -400,13 +469,13 @@ fn update_card(s: &State) -> El {
                 row()
                     .gap(4.0)
                     .child(
-                        button("update-now", if retry { tr("Reintentar", "Retry") } else { tr("Actualizar", "Update") }, true)
+                        card_button("update-now", if retry { tr("Reintentar", "Retry") } else { tr("Actualizar", "Update") }, true)
                             .on_press(|s: &mut State, tx: &mut Tx| {
                                 tx.instant();
                                 s.start_update();
                             }),
                     )
-                    .child(button("update-later", tr("Ahora no", "Not now"), false).on_press(|s: &mut State, tx: &mut Tx| {
+                    .child(card_button("update-later", tr("Ahora no", "Not now"), false).on_press(|s: &mut State, tx: &mut Tx| {
                         tx.instant();
                         s.dismiss_update();
                     })),
@@ -477,6 +546,7 @@ fn right_pane(s: &State) -> El {
                 .radius(13.0)
                 .clip_rounded(13.0)
                 .child(face_view(s, i))
+                .child(queue_toggle(s, i))
                 .child(
                     el().key("edge")
                         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -501,7 +571,6 @@ fn settings_pane(s: &State) -> El {
         .center_y()
         .gap(8.0)
         .child(text(tr("Configuración", "Settings")).font(TextStyle::new(17.0, 620.0).lh(22.0)).color(ink(1.0)).grow(1.0))
-        .child(text(format!("v{}", crate::update::current())).font(DETAIL).color(ink(0.45)))
         .child(
             el().key("close-settings")
                 .role("button")
@@ -586,6 +655,7 @@ fn settings_pane(s: &State) -> El {
                     ),
                     switch("updates-switch", tr("Avisar versiones nuevas", "Tell me about new versions"), p.check_updates, State::toggle_updates),
                 ))
+                .child(version_setting(s))
                 .child(divider())
                 .child(
                     col().w_full().gap(10.0)
@@ -662,8 +732,49 @@ fn scroll_bar(s: &State) -> El {
         .child(el().pin(None, Some(0.0), Some(2.0), Some(0.0)).w(4.0).radius(2.0).fill(Color::WHITE.alpha(0.3)).inert())
 }
 
+/// La versión instalada y un botón para buscar otra sin esperar el aviso diario. Si la hay, se
+/// instala desde aquí mismo.
+fn version_setting(s: &State) -> El {
+    let installed = format!("{} {}", tr("Versión", "Version"), crate::update::current());
+    let (title, hint, action) = match (&s.update, s.update_search) {
+        (Update::Downloading(r, p), _) => (format!("{} {}", tr("Bajando", "Downloading"), r.version), format!("{p} %"), None),
+        (Update::Available(r), _) => (
+            format!("{} {}", tr("Salió Nácar", "New: Nácar"), r.version),
+            tr("Se instala y vuelve a abrirse sola.", "It installs and reopens by itself.").into(),
+            Some(tr("Actualizar", "Update")),
+        ),
+        (Update::Failed(_), _) => (
+            installed,
+            tr("No se pudo bajar. Revisa la conexión y reintenta.", "The download failed. Check the connection and retry.").into(),
+            Some(tr("Reintentar", "Retry")),
+        ),
+        (Update::None, Search::Running) => (installed, tr("Buscando en GitHub…", "Checking GitHub…").into(), None),
+        (Update::None, Search::UpToDate) => {
+            (installed, tr("Ya tienes la última.", "You have the latest one.").into(), Some(tr("Buscar otra vez", "Check again")))
+        }
+        (Update::None, Search::Failed) => (
+            installed,
+            tr("No se pudo revisar. Revisa la conexión y reintenta.", "The check failed. Check the connection and retry.").into(),
+            Some(tr("Reintentar", "Retry")),
+        ),
+        (Update::None, Search::Idle) => (
+            installed,
+            tr("Mira ahora mismo si salió una más nueva.", "See right now if a newer one is out.").into(),
+            Some(tr("Buscar actualización", "Check for updates")),
+        ),
+    };
+    let control = match action {
+        Some(label) => card_button("version-action", label, true).on_press(|s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            if s.update == Update::None { s.search_update() } else { s.start_update() }
+        }),
+        None => el(),
+    };
+    setting("version", title, hint, control)
+}
+
 /// Un ajuste: nombre y explicación a la izquierda, su control a la derecha.
-fn setting(key: &str, title: &'static str, hint: &'static str, control: El) -> El {
+fn setting(key: &str, title: impl Into<String>, hint: impl Into<String>, control: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -674,8 +785,8 @@ fn setting(key: &str, title: &'static str, hint: &'static str, control: El) -> E
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(3.0)
-                .child(text(title).font(NAME.lh(18.0)).color(ink(1.0)))
-                .child(text(hint).font(DETAIL.lh(16.0)).color(c("#a9bdbb")).wrap()),
+                .child(text(title.into()).font(NAME.lh(18.0)).color(ink(1.0)))
+                .child(text(hint.into()).font(DETAIL.lh(16.0)).color(c("#a9bdbb")).wrap()),
         )
         .child(control)
 }
@@ -723,6 +834,36 @@ fn chip(key: String, label: impl Into<String>, on: bool, press: impl Fn(&mut Sta
 
 fn divider() -> El {
     el().w_full().h(1.0).fill(Color::WHITE.alpha(0.08))
+}
+
+/// En la esquina de la pieza: suma a la cola la forma que se está viendo, o la quita.
+fn queue_toggle(s: &State, i: &Item) -> El {
+    // Una cuenta no se puede encolar: no está en el historial.
+    if i.id == 0 {
+        return el();
+    }
+    let place = s.queue_place(i.id);
+    row()
+        .key("queue-toggle")
+        .role("button")
+        .label(if place.is_some() { tr("Quitar de la cola", "Remove from the queue") } else { tr("Sumar a la cola", "Add to the queue") })
+        .pin(None, Some(8.0), Some(8.0), None)
+        .h(26.0)
+        .px(9.5)
+        .gap(5.0)
+        .center_y()
+        .radius(13.0)
+        .fill(c("#050f11").alpha(0.74))
+        .hover_fill(c("#17403a"))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            tx.instant();
+            s.toggle_queued();
+        })
+        .child(match place {
+            Some(n) => queue_number(n, 16.0),
+            None => icon(&icons::PLUS, 11.0).color(c("#a4f0c4")),
+        })
+        .child(text(tr("Cola", "Queue")).font(TextStyle::new(12.0, 550.0)).color(c("#a4f0c4")))
 }
 
 fn face_view(s: &State, i: &Item) -> El {
@@ -879,5 +1020,6 @@ mod icons {
         TRASH = "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3";
         SLIDERS = "M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4";
         CLOSE = "M6 6l12 12M18 6L6 18";
+        PLUS = "M12 5v14M5 12h14";
     }
 }

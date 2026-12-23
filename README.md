@@ -22,7 +22,7 @@ A clipboard history for Windows that knows what you copied and lets you paste it
 
 Nácar runs on Windows 11 (64-bit) and has not been tested on Windows 10. Download `nacar.exe` from the [latest release](https://github.com/Fdiazg/nacar/releases/latest) and open it. The file is not signed, so Windows SmartScreen may warn the first time: choose **More info** and then **Run anyway**.
 
-After that you don't need to come back here: once a day Nácar checks for a new release and offers it at the bottom of the list. **Update** downloads it, checks it against the release's SHA-256 digest, and reopens on the new version.
+After that you don't need to come back here: once a day Nácar checks for a new release and offers it at the bottom of the list. **Update** downloads it, checks it against the release's SHA-256 digest, and reopens on the new version. To look right away, use **Check for updates** in the settings or the tray menu.
 
 To build it from source instead:
 
@@ -45,6 +45,7 @@ The first time you open `nacar.exe`, Nácar installs itself for your user, with 
 | `↑` `↓` | Choose an entry |
 | `←` `→` | Choose a form |
 | `Enter` | Paste into the previous window |
+| `Ctrl + Enter` | Add the form to the paste queue, or remove it. `Ctrl + click` on a row does the same |
 | `Ctrl + C` | Copy the form without pasting |
 | `Page Up` `Page Down` | Jump through the list, or scroll the settings |
 | `Tab` | Expand or shrink the panel |
@@ -52,9 +53,13 @@ The first time you open `nacar.exe`, Nácar installs itself for your user, with 
 | `Delete` | Remove the entry (with an empty search box) |
 | `Ctrl + 1` … `Ctrl + 9` | Paste that row right away; the first nine rows show their number |
 | `Ctrl + ,` | Open or close the settings |
-| `Esc` | Close |
+| `Esc` | Empty the queue, or close |
 
 The selected row, or the one under the pointer, also has pin and delete buttons. **Clear history**, at the end of the list, removes everything that is not pinned and asks first.
+
+**Paste queue.** Mark several entries in order, such as an email and a password, and press `Enter`: the first one is pasted right away and each `Ctrl + V` after that pastes the next. The queue ends when it runs out, when you copy something else, when you open Nácar, or after two minutes without pasting.
+
+![Two entries in the paste queue](docs/img/en/queue.png)
 
 Typing filters the history. An expression such as `12990*1.19` shows its result.
 
@@ -66,9 +71,9 @@ Typing filters the history. An expression such as `12990*1.19` shows its result.
 
 ## Privacy
 
-By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. Text in images is read on this PC and kept in memory only. The keyboard hook only reacts to `Win + V` and records nothing.
+By default the history is lost when Nácar exits, except pinned items. Those are stored in `%LOCALAPPDATA%\Nacar\pinned.bin`, encrypted with Windows DPAPI, so only your account on this PC can read them. If you turn on **Keep history after closing**, the rest goes to `history.bin` next to it, encrypted the same way, for 1, 7 or 30 days or forever; images and anything that looks like a key or token are left out. Turning it off deletes the file. `settings.txt` keeps the settings and the window position. Text in images is read on this PC and kept in memory only. The keyboard hook only reacts to `Win + V`; a second one reacts to `Ctrl + V`, only while a paste queue has entries left. Neither records anything.
 
-The only network request is the daily update check: it asks GitHub for the public details of the latest release and sends nothing about you or what you copied. It can be turned off with **Tell me about new versions**.
+The only network request is the update check, once a day or when you press **Check for updates**: it asks GitHub for the public details of the latest release and sends nothing about you or what you copied. The daily one can be turned off with **Tell me about new versions**.
 
 To try another language, set `NACAR_LANG` to `en` or `es` before starting it.
 

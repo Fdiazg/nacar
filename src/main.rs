@@ -10,6 +10,7 @@ mod material;
 mod ocr;
 mod pearl;
 mod platform;
+mod queue;
 mod store;
 mod typegen;
 mod update;
@@ -89,6 +90,13 @@ fn main() {
                 s.settings_open = true;
             }),
             ("image", State::sample_image),
+            ("queue", |s| {
+                s.sample();
+                for n in [4, 3] {
+                    s.select(n);
+                    s.toggle_queued();
+                }
+            }),
             ("update", |s| {
                 s.sample();
                 s.update = update::Update::Available(update::Release {
@@ -159,6 +167,7 @@ fn menu() -> Vec<TrayItem> {
     vec![
         TrayItem::action("open", tr("Abrir (Ctrl + Alt + V)", "Open (Ctrl + Alt + V)")),
         TrayItem::action("settings", tr("Configuración…", "Settings…")),
+        TrayItem::action("search-update", tr("Buscar actualización", "Check for updates")),
         TrayItem::action("center", tr("Volver al centro", "Reset position")),
         TrayItem::Separator,
         TrayItem::action("clear", tr("Vaciar historial", "Clear history")),
@@ -174,6 +183,10 @@ fn tray(handle: rune::AppHandle<State>) -> Option<Tray> {
         TrayEvent::Menu(id) => match id.as_str() {
             "open" => handle.update(|s, _| s.open()),
             "settings" => handle.update(|s, _| s.open_settings()),
+            "search-update" => handle.update(|s, _| {
+                s.open_settings();
+                s.search_update();
+            }),
             "center" => handle.update(|s, _| s.recenter()),
             "clear" => handle.update(|s, _| s.clear()),
             "uninstall" => {

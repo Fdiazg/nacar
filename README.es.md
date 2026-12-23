@@ -22,7 +22,7 @@ Historial del portapapeles para Windows que sabe qué copiaste y te deja pegarlo
 
 Funciona en Windows 11 de 64 bits; no está probada en Windows 10. Descarga `nacar.exe` de la [última versión](https://github.com/Fdiazg/nacar/releases/latest) y ábrelo. El archivo no está firmado, así que SmartScreen puede avisar la primera vez: elige **Más información** y luego **Ejecutar de todas formas**.
 
-Después no hace falta volver aquí: una vez al día Nácar revisa si hay una versión nueva y la ofrece al pie de la lista. **Actualizar** la baja, la comprueba con la huella SHA-256 del release y se vuelve a abrir en la versión nueva.
+Después no hace falta volver aquí: una vez al día Nácar revisa si hay una versión nueva y la ofrece al pie de la lista. **Actualizar** la baja, la comprueba con la huella SHA-256 del release y se vuelve a abrir en la versión nueva. Para mirar en el momento, usa **Buscar actualización** en la configuración o en el menú de la bandeja.
 
 Para compilarla desde el código:
 
@@ -45,6 +45,7 @@ La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin per
 | `↑` `↓` | Elige qué copia |
 | `←` `→` | Elige en qué forma |
 | `Enter` | Pega en la ventana donde estabas |
+| `Ctrl + Enter` | Suma la forma a la cola de pegado, o la quita. `Ctrl + clic` en una fila hace lo mismo |
 | `Ctrl + C` | Deja la forma copiada, sin pegar |
 | `Re Pág` `Av Pág` | Salta por la lista, o recorre la configuración |
 | `Tab` | Amplía o achica el panel |
@@ -52,9 +53,13 @@ La primera vez que abres `nacar.exe`, Nácar se instala para tu usuario, sin per
 | `Supr` | La borra del historial (con el buscador vacío) |
 | `Ctrl + 1` … `Ctrl + 9` | Pega esa fila al tiro; las nueve primeras muestran su número |
 | `Ctrl + ,` | Abre o cierra la configuración |
-| `Esc` | Cierra |
+| `Esc` | Vacía la cola, o cierra |
 
 La fila elegida, o la que está bajo el puntero, también tiene botones para fijar y borrar. **Vaciar historial**, al final de la lista, borra todo lo que no está fijo y pregunta antes.
+
+**Cola de pegado.** Marca varias copias en orden, como un correo y una clave, y aprieta `Enter`: la primera se pega al tiro y cada `Ctrl + V` pega la siguiente. La cola se acaba cuando no queda nada, si copias otra cosa, si abres Nácar o tras dos minutos sin pegar.
+
+![Dos copias en la cola de pegado](docs/img/es/queue.png)
 
 Escribir filtra. Una cuenta como `12990*1.19` muestra el resultado.
 
@@ -66,9 +71,9 @@ Escribir filtra. Una cuenta como `12990*1.19` muestra el resultado.
 
 ## Privacidad
 
-De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El texto de las imágenes se lee en este PC y queda solo en memoria. El gancho de teclado solo reacciona a `Win + V` y no registra nada.
+De fábrica, el historial se pierde al salir, salvo las copias fijas. Esas se guardan en `%LOCALAPPDATA%\Nacar\pinned.bin`, cifradas con DPAPI de Windows, así que solo tu cuenta en este PC puede leerlas. Si activas **Guardar el historial al cerrar**, el resto va a `history.bin`, al lado y cifrado igual, por 1, 7 o 30 días o para siempre; quedan fuera las imágenes y lo que parezca una clave o un token. Al apagarlo se borra el archivo. `settings.txt` guarda la configuración y el lugar de la ventana. El texto de las imágenes se lee en este PC y queda solo en memoria. El gancho de teclado solo reacciona a `Win + V`; otro reacciona a `Ctrl + V`, solo mientras queda algo en la cola de pegado. Ninguno registra nada.
 
-Lo único que sale a la red es la revisión diaria de versiones: le pide a GitHub la ficha pública del último release y no manda nada tuyo ni de lo que copiaste. Se apaga con **Avisar versiones nuevas**.
+Lo único que sale a la red es la revisión de versiones, una vez al día o cuando aprietas **Buscar actualización**: le pide a GitHub la ficha pública del último release y no manda nada tuyo ni de lo que copiaste. La diaria se apaga con **Avisar versiones nuevas**.
 
 Para probar el otro idioma, define `NACAR_LANG` como `es` o `en` antes de abrirla.
 

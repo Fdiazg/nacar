@@ -50,6 +50,16 @@ pub enum Update {
     Failed(Release),
 }
 
+/// La búsqueda pedida a mano desde la configuración. Si encuentra algo, sigue en `Update`.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Search {
+    #[default]
+    Idle,
+    Running,
+    UpToDate,
+    Failed,
+}
+
 /// La versión de este ejecutable. En desarrollo `NACAR_FAKE_VERSION` finge una más vieja, para
 /// probar el aviso y la descarga contra el último release de verdad.
 pub fn current() -> String {
@@ -143,7 +153,7 @@ pub fn watch(handle: AppHandle<State>) {
             let due = last.is_none_or(|t| t.elapsed().map_or(true, |e| e >= EVERY));
             if due
                 && ENABLED.load(Ordering::Relaxed)
-                && let Some(r) = check()
+                && let Ok(r) = check()
             {
                 last = Some(SystemTime::now());
                 if is_newer(&r.version, &current()) {
@@ -155,9 +165,17 @@ pub fn watch(handle: AppHandle<State>) {
     });
 }
 
-fn check() -> Option<Release> {
-    let body = get(LATEST, "application/vnd.github+json", 1024 * 1024, |_| {}).ok()?;
-    parse_release(std::str::from_utf8(&body).ok()?)
+/// Pregunta ahora, sin esperar la revisión diaria.
+pub fn check_now(handle: AppHandle<State>) {
+    let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
+        let found = check();
+        handle.update(move |s, _| s.search_finished(found));
+    });
+}
+
+fn check() -> Result<Release, &'static str> {
+    let body = get(LATEST, "application/vnd.github+json", 1024 * 1024, |_| {})?;
+    std::str::from_utf8(&body).ok().and_then(parse_release).ok_or("release")
 }
 
 fn staging() -> PathBuf {
